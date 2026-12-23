@@ -1,0 +1,1600 @@
+'use strict';
+(() => {
+const mjs_core_store_js = (() => {
+// 端末への出し入れは、このファイルだけで行う。
+//   localStorage：今の状態（kids は記録帳から作り直せる写し）、暗証番号、見ている人
+//   IndexedDB：記録帳（log.js のできごと。消さずに足す）
+/** 1台の PC で何台分も試すため、localhost の時だけ ?device=名前 で置き場所を分ける */
+const L = globalThis.location, ns = L && /^(localhost|127\.0\.0\.1)$/.test(L.hostname) ? new URLSearchParams(L.search).get('device')?.replace(/\W/g, '') : '';
+const KEY = 'kashiko-easy' + (ns ? '@' + ns : ''), APP = 'kashiko-easy';
+const VERSION = 1;
+const blank = () => ({ app: APP, v: VERSION, rev: 0, device: Math.random().toString(36).slice(2, 10), savedAt: null, pin: null, kids: [] });
+
+function memoryBackend() { const m = new Map(); return { get: k => m.get(k) ?? null, set: (k, v) => { m.set(k, v); }, volatile: true }; }
+function browserBackend() {
+  try { const s = globalThis.localStorage; s.setItem(KEY + '.t', '1'); s.removeItem(KEY + '.t'); return { get: k => s.getItem(k), set: (k, v) => s.setItem(k, v), volatile: false }; }
+  catch { return memoryBackend(); }
+}
+function check(data) {
+  if (!data || typeof data !== 'object' || data.app !== APP) throw new Error('かしこイージーの控えではありません');
+  if (data.v > VERSION) throw new Error('新しい版の控えです。アプリを新しくしてから読み込んでください');
+  if (!Array.isArray(data.kids)) throw new Error('控えがこわれています');
+  for (const k of data.kids) {
+    if (typeof k.id !== 'string' || typeof k.name !== 'string' || !Number.isInteger(k.entry)) throw new Error('控えがこわれています');
+    for (const f of ['q', 'units', 'days', 'kanji', 'settings']) if (!k[f] || typeof k[f] !== 'object') throw new Error('控えがこわれています');
+  }
+  return data;
+}
+function openStore(backend = browserBackend()) {
+  const read = k => { try { const t = backend.get(k); return t ? check(JSON.parse(t)) : null; } catch { return null; } };
+  let recovered = false, state = read(KEY);
+  if (!state) { state = read(KEY + '.prev'); recovered = !!state && !!backend.get(KEY); }
+  state ||= blank();
+  let error = null, saves = 0;
+  const store = {
+    get state() { return state; }, get volatile() { return backend.volatile; }, get error() { return error; }, recovered,
+    save() {
+      state.rev++; state.savedAt = new Date().toISOString();
+      try {
+        if (saves++ % 20 === 0) { const old = backend.get(KEY); if (old && read(KEY)) backend.set(KEY + '.prev', old); } // 1つ前の控え
+        backend.set(KEY, JSON.stringify(state)); error = null;
+      } catch (e) { error = e; }
+      return !error;
+    },
+    /** 別のタブなどで新しく保存されていたら読み直す */
+    refresh() { const s = read(KEY); if (s && (s.device !== state.device || s.rev > state.rev)) { state = s; return true; } return false; },
+    exportText(events = []) { return JSON.stringify({ ...state, link: undefined, events }); },
+    importText(text) {
+      let d; try { d = JSON.parse(text); } catch { throw new Error('控えのファイルとして読めません'); }
+      check(d); const events = Array.isArray(d.events) ? d.events : []; delete d.events; backend.set(KEY + '.before-import', JSON.stringify(state));
+      state = { ...blank(), ...d, rev: Math.max(d.rev || 0, state.rev), device: state.device, link: state.link }; store.save(); return events;
+    },
+    reset() { state = blank(); try { backend.set(KEY + '.prev', ''); } catch { /* 消せなくても、次の保存で上書きされる */ } store.save(); },
+  };
+  return store;
+}
+function hashPin(pin, salt) { let h = 2166136261; for (const c of salt + ':' + pin) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); } // 子どもがのぞくのを防ぐ程度のもの
+
+function memoryLog() { const rows = new Map(), meta = new Map(); return { volatile: true, all: async () => [...rows.values()], put: async l => { l.forEach(r => rows.set(r.id, structuredClone(r))); }, getMeta: async k => meta.get(k), setMeta: async (k, v) => { meta.set(k, v); }, clear: async () => { rows.clear(); meta.clear(); } }; }
+/** 記録帳の置き場所。使えない時は、その場かぎりの置き場所になる */
+async function browserLog() {
+  try {
+    const db = await new Promise((ok, ng) => { const r = indexedDB.open(KEY, 1); r.onupgradeneeded = () => { r.result.createObjectStore('events', { keyPath: 'id' }); r.result.createObjectStore('meta'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); r.onblocked = () => ng(new Error('blocked')); });
+    db.onversionchange = () => db.close();
+    const tx = (names, mode, fn) => new Promise((ok, ng) => { const t = db.transaction(names, mode), r = fn(t); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => ng(t.error); });
+    return { volatile: false, all: () => tx('events', 'readonly', t => t.objectStore('events').getAll()), put: l => tx('events', 'readwrite', t => { l.forEach(r => t.objectStore('events').put(r)); }), getMeta: k => tx('meta', 'readonly', t => t.objectStore('meta').get(k)), setMeta: (k, v) => tx('meta', 'readwrite', t => { t.objectStore('meta').put(v, k); }), clear: () => tx(['events', 'meta'], 'readwrite', t => { t.objectStore('events').clear(); t.objectStore('meta').clear(); }) };
+  } catch (e) { console.warn('記録帳を開けません', e); return memoryLog(); }
+}
+
+return { KEY, VERSION, memoryBackend, browserBackend, check, openStore, hashPin, memoryLog, browserLog };
+})();
+const mjs_core_dates_js = (() => {
+// 日付と学年。すべて端末の時刻（ローカル）で数える。
+function dayKey(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function parseDay(key) { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); }
+function addDays(key, n) { const [y, m, d] = key.split('-').map(Number); return dayKey(new Date(y, m - 1, d + n)); }
+function daysBetween(a, b) { return Math.round((parseDay(b) - parseDay(a)) / 86400000); }
+function schoolYear(key) { const [y, m] = key.split('-').map(Number); return m >= 4 ? y : y - 1; }
+/** 4月=0 … 3月=11 */
+function monthPos(m) { return (m + 8) % 12; }
+function gradeOf(kid, key) { return Math.min(6, Math.max(1, schoolYear(key) - kid.entry + 1)); }
+function entryForGrade(grade, key) { return schoolYear(key) - grade + 1; }
+
+return { dayKey, parseDay, addDays, daysBetween, schoolYear, monthPos, gradeOf, entryForGrade };
+})();
+const mjs_core_progress_js = (() => {
+// 1人分の記録と、間違い直し・難しさ・かしコインの決まり。
+const { dayKey, addDays } = mjs_core_dates_js;
+
+const RAISE_AFTER = 3;           // 連続正解で難しくする
+const LOWER_AFTER = 2;           // 連続でまちがえたらやさしくする
+const REVIEW_GAPS = [3, 7];      // 翌日の直しに正解した後、念のためもう一度出す間
+const TEST_PASS = 0.8;
+const COIN_CAP = 20;
+
+function newKid({ id, name, entry, color }) {
+  return { id, name, entry, color, coins: 0, q: {}, units: {}, days: {}, kanji: {}, today: null,
+    settings: { ahead: {}, now: {}, coinCap: COIN_CAP, sound: true } };
+}
+const unitState = (kid, uid) => kid.units[uid] ||= { level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] };
+const peekUnit = (kid, uid) => kid.units[uid] || { level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] };
+const dayState = (kid, day) => kid.days[day] ||= { sec: 0, n: 0, ok: 0, coins: 0, done: false, sub: {} };
+
+/**
+ * 1問の結果を残す。result は 'ok'（ヒントなしで1回で正解）/ 'hint'（ヒントや答え直しで正解）/ 'ng'
+ * 'ok' 以外は翌日にまた出す。返り値の up/down は難しさが変わった時に true
+ */
+function record(kid, q, result, { now = new Date(), sec = 0, test = false } = {}) {
+  const today = dayKey(now), out = { coin: 0, up: false, down: false };
+  const rec = kid.q[q.key] ||= { n: 0, ok: 0 };
+  const u = unitState(kid, q.unitId), d = dayState(kid, today), good = result === 'ok';
+  if (!rec.n) u.seen++;
+  rec.n++; rec.last = today; if (good) rec.ok++;
+  if (!good) { rec.box = 0; rec.due = addDays(today, 1); }
+  else if (rec.due && rec.due <= today) {
+    const gap = REVIEW_GAPS[rec.box ?? 0];
+    if (gap) { rec.box = (rec.box ?? 0) + 1; rec.due = addDays(today, gap); } else { delete rec.due; delete rec.box; }
+  }
+  u.n++; if (good) u.ok++; u.last = today;
+  if (!test) {
+    const lv = q.level || 1;
+    if (good) { u.down = 0; if (lv >= u.level && ++u.up >= RAISE_AFTER) { u.up = 0; if (u.level < 3) { u.level++; out.up = true; } } }
+    else { u.up = 0; if (lv <= u.level && ++u.down >= LOWER_AFTER) { u.down = 0; if (u.level > 1) { u.level--; out.down = true; } } }
+  }
+  d.n++; if (good) d.ok++; d.sec += Math.round(sec);
+  const s = d.sub[q.subject] ||= { n: 0, ok: 0 }; s.n++; if (good) s.ok++;
+  if (good && d.coins < kid.settings.coinCap) { d.coins++; kid.coins++; out.coin = 1; }
+  return out;
+}
+/** 今日までに出し直す問題の番号。古いものから */
+function dueKeys(kid, today) {
+  return Object.entries(kid.q).filter(([, r]) => r.due && r.due <= today).sort((a, b) => a[1].due < b[1].due ? -1 : a[1].due > b[1].due ? 1 : 0).map(([k]) => k);
+}
+/** 計算練習などを含む、その単元で「ひととおりやった」とみなす問題の数 */
+function practiceSize(unit) { return unit.practice.reduce((s, q) => s + (q.generator ? (q.count || 5) : 1), 0); }
+function readyForTest(kid, unit, today) {
+  const u = peekUnit(kid, unit.unitId); if (!unit.tests.length || isFinished(kid, unit)) return false;
+  const last = u.tests.at(-1);
+  if (last && last.d >= today) return false;
+  if (last && Object.entries(kid.q).some(([k, r]) => r.box === 0 && r.due && unit.questions.some(q => q.id === k.split('#')[0]))) return false; // 直しがすんでから
+  const size = practiceSize(unit);
+  return u.seen >= size || (u.level >= 2 && u.seen >= Math.min(20, size));
+}
+function isFinished(kid, unit) {
+  const u = peekUnit(kid, unit.unitId);
+  if (!unit.tests.length) return u.seen >= practiceSize(unit) && u.seen > 0;
+  return u.tests.some(t => t.score >= t.total * TEST_PASS) || u.tests.length >= 3; // 3回受けたら先へ進む（まちがいは出し直しで残る）
+}
+/** 0〜1 */
+function unitProgress(kid, unit) {
+  if (isFinished(kid, unit)) return 1;
+  const u = peekUnit(kid, unit.unitId), size = practiceSize(unit) || 1;
+  return Math.min(.95, (u.lesson ? .1 : 0) + .7 * Math.min(1, u.seen / size) + (u.tests.length ? .15 : 0));
+}
+function addTest(kid, unitId, score, total, now = new Date()) { unitState(kid, unitId).tests.push({ d: dayKey(now), score, total }); }
+function rate(kid, days) {
+  const t = { sec: 0, n: 0, ok: 0, coins: 0, active: 0, sub: {} };
+  for (const k of days) { const d = kid.days[k]; if (!d) continue; t.sec += d.sec; t.n += d.n; t.ok += d.ok; t.coins += d.coins; if (d.n) t.active++;
+    for (const [s, v] of Object.entries(d.sub)) { const x = t.sub[s] ||= { n: 0, ok: 0 }; x.n += v.n; x.ok += v.ok; } }
+  return t;
+}
+/** 5問以上やって、正答率 75% より下の単元。低い順 */
+function weakUnits(kid, content) {
+  return Object.entries(kid.units).map(([id, u]) => ({ unit: content.unit(id), n: u.n, rate: u.n ? u.ok / u.n : 1 })).filter(x => x.unit && x.n >= 5 && x.rate < .75).sort((a, b) => a.rate - b.rate);
+}
+
+return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, dayState, record, dueKeys, practiceSize, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
+})();
+const mjs_core_log_js = (() => {
+// 記録のもと。1つ1つのできごとを、消さずに足していく。今の状態（進み具合・コイン・間違い直しの日）は、これを順に当てはめれば作り直せる。
+//   type: kid 名前と学年 / set 設定 / start・end 学習の始まりと終わり / lesson 説明 / answer 1問 / step 単元の区切り / test まとめテスト / write 書き順の練習 / mark 親の評価
+const { newKid, record, unitState, dayState, addTest } = mjs_core_progress_js;
+const { dayKey, addDays } = mjs_core_dates_js;
+
+const TYPES = ['kid', 'set', 'start', 'end', 'lesson', 'answer', 'step', 'test', 'write', 'mark'];
+const PARENTS = { papa: 'おとうちゃん', mama: 'おかあちゃん' };
+let seq = 0;
+/** 重ならない番号：端末＋時刻＋通し番号＋でたらめな字 */
+function makeEvent(dev, kid, type, fields = {}, now = new Date()) {
+  const r = Math.random().toString(36).slice(2, 7).padEnd(5, '0');
+  return { id: `${dev}-${now.getTime().toString(36)}-${(seq++ % 1296).toString(36)}-${r}`, dev, kid, type, at: now.toISOString(), ...fields };
+}
+const short = (v, n) => v == null || (typeof v === 'string' && v.length <= n);
+/** 外から来た記録が、決まった形かどうか */
+function validEvent(e) {
+  if (!e || typeof e !== 'object' || !/^[\w-]{8,80}$/.test(e.id) || !/^[\w-]{1,40}$/.test(e.dev) || !/^[\w-]{1,40}$/.test(e.kid) || !TYPES.includes(e.type) || typeof e.at !== 'string' || new Date(e.at).toJSON() !== e.at) return false;
+  if (JSON.stringify(e).length > 40000) return false;
+  switch (e.type) {
+    case 'kid': return e.gone === true || (typeof e.name === 'string' && e.name.length <= 20 && Number.isInteger(e.entry) && ['sun', 'sky', 'pink', 'leaf'].includes(e.color));
+    case 'set': return typeof e.k === 'string' && /^(coinCap|sound|(ahead|now)\.(kokugo|sansu|rika|shakai|eigo))$/.test(e.k);
+    case 'answer': return typeof e.key === 'string' && typeof e.unitId === 'string' && ['ok', 'hint', 'ng', 'free'].includes(e.result) && ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'].includes(e.subject) && !!e.q && typeof e.q.prompt === 'string' && short(e.said, 2000) && Number.isFinite(e.sec);
+    case 'test': return typeof e.unitId === 'string' && Number.isInteger(e.score) && Number.isInteger(e.total);
+    case 'lesson': case 'step': return typeof e.unitId === 'string';
+    case 'mark': return typeof e.ref === 'string' && e.who in PARENTS && ['a', 'b', 'c'].includes(e.mark) && short(e.text, 200);
+    case 'write': return typeof e.ch === 'string' && [...e.ch].length === 1;
+  }
+  return true;
+}
+const byTime = (a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const dayOf = e => dayKey(new Date(e.at));
+
+/** 1つのできごとを、その子の状態に当てはめる。子の端末でも、作り直す時も、必ずここを通る */
+function applyEvent(kid, e) {
+  const now = new Date(e.at), day = dayKey(now); kid.cnt = (kid.cnt || 0) + 1;
+  switch (e.type) {
+    case 'kid': if (e.gone) kid.gone = true; else Object.assign(kid, { name: e.name, entry: e.entry, color: e.color }); return {};
+    case 'set': { const [a, b] = e.k.split('.'); if (!b) kid.settings[a] = e.v; else if (e.v == null) delete kid.settings[a][b]; else kid.settings[a][b] = e.v; return {}; }
+    case 'answer': {
+      const out = record(kid, { key: e.key, unitId: e.unitId, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test' });
+      if (e.seed) (kid.gen ||= {})[e.key.split('#')[0]] = (kid.gen[e.key.split('#')[0]] || 0) + 1; return out;
+    }
+    case 'lesson': dayState(kid, day).sec += e.sec || 0; if (e.done) unitState(kid, e.unitId).lesson = true; return {};
+    case 'step': unitState(kid, e.unitId).main = day; return {};
+    case 'test': addTest(kid, e.unitId, e.score, e.total, now); return {};
+    case 'end': if (e.daily && e.done) dayState(kid, day).done = true; return {};
+    case 'write': { const k = kid.kanji[e.ch] ||= { n: 0, ok: 0 }; k.n++; if (e.ok) k.ok++; k.last = day; dayState(kid, day).sec += e.sec || 0; return {}; }
+    case 'mark': if (e.mark === 'c' && e.key) { const r = kid.q[e.key]; if (r) { r.box = 0; r.due = addDays(day, 1); } } return {};
+  }
+  return {};
+}
+/** できごとの列から、その子の状態を作り直す。each(できごと, 結果) で途中も見られる */
+function replay(kidId, events, each) {
+  const kid = newKid({ id: kidId, name: '？', entry: 2026, color: 'sky' });
+  for (const e of events.filter(e => e.kid === kidId).sort(byTime)) { const out = applyEvent(kid, e); each?.(e, out, kid); }
+  return kid;
+}
+const kidIds = events => [...new Set(events.filter(e => e.type === 'kid').map(e => e.kid))];
+
+/** 端末の中の記録帳。backend（store.js）に { all, put, getMeta, setMeta, clear } があればよい */
+async function openLog(backend) {
+  const rows = new Map(), waiting = new Map(); let error = null, chain = Promise.resolve();
+  for (const r of await backend.all()) rows.set(r.id, r);
+  const write = list => { for (const r of list) waiting.set(r.id, r); return chain = chain.then(async () => { const w = [...waiting.values()]; if (!w.length) return; try { await backend.put(w); w.forEach(r => waiting.get(r.id) === r && waiting.delete(r.id)); error = null; } catch (e) { error = e; } }); };
+  return {
+    get size() { return rows.size; }, get error() { return error; },
+    events: kid => [...rows.values()].map(r => r.e).filter(e => !kid || e.kid === kid).sort(byTime),
+    get: id => rows.get(id)?.e,
+    /** 足す。同じ番号はもう入っているので足さない。返り値は新しく入ったもの */
+    add(events, sent = false) { const fresh = events.filter(e => !rows.has(e.id)).map(e => ({ id: e.id, sent, e })); fresh.forEach(r => rows.set(r.id, r)); if (fresh.length) write(fresh); return fresh.map(r => r.e); },
+    unsent: () => [...rows.values()].filter(r => !r.sent).map(r => r.e).sort(byTime),
+    markSent(ids) { const l = ids.filter(id => rows.has(id)).map(id => ({ ...rows.get(id), sent: true })); l.forEach(r => rows.set(r.id, r)); return write(l); },
+    /** つなぐ相手が変わった時：全部をもう一度送る */
+    resend() { const l = [...rows.values()].map(r => ({ ...r, sent: false })); l.forEach(r => rows.set(r.id, r)); return write(l); },
+    flush: () => write([]), getMeta: k => backend.getMeta(k), setMeta: (k, v) => backend.setMeta(k, v),
+    async clear() { rows.clear(); waiting.clear(); await chain; await backend.clear(); },
+  };
+}
+
+return { TYPES, PARENTS, makeEvent, validEvent, byTime, dayOf, applyEvent, replay, kidIds, openLog };
+})();
+const mjs_core_sync_js = (() => {
+// 端末どうしで記録をそろえる。外とのやりとりは transport に閉じこめてあり、差しかえられる。
+//   transport.push(events)  → Promise。同じ番号を2回送っても1つにまとまること（送った後に通信が切れると、もう一度送るため）
+//   transport.pull(cursor)  → Promise<{ events, cursor, more }>。cursor の後に「届いた順」で返す（できごとの時刻順ではない。遅れて届いた記録を取りこぼさないため）
+const { validEvent } = mjs_core_log_js;
+const BATCH = 100, BYTES = 150000;   // 1回に送る量の上限（件数と、おおよその文字数）
+/** 上限までの分だけ取り出す（1件だけは必ず入れる） */
+function slice(events, n = BATCH, bytes = BYTES) { const out = []; let b = 0; for (const e of events) { b += JSON.stringify(e).length; if (out.length && (out.length >= n || b > bytes)) break; out.push(e); } return out; }
+
+function makeSync({ log, transport, onChange = () => {} }) {
+  let running = null, again = false, stopped = false; const st = { last: null, error: null, on: !!transport };
+  const alive = () => { if (stopped) throw new Error('止めました'); };
+  async function once(got) {
+    for (let l; (l = slice(log.unsent())).length;) { await transport.push(l); alive(); await log.markSent(l.map(e => e.id)); }
+    let cursor = await log.getMeta('cursor') ?? null;
+    for (;;) { const r = await transport.pull(cursor); alive(); got.push(...log.add(r.events.filter(validEvent), true)); await log.flush(); if (log.error) throw log.error; cursor = r.cursor; await log.setMeta('cursor', cursor); if (!r.more) break; }
+  }
+  return {
+    status: () => ({ ...st, unsent: st.on ? log.unsent().length : 0 }),
+    /** つなぐ先を変える時・記録を消す時に止める。後から届いた返事は捨てる */
+    stop() { stopped = true; },
+    run() {
+      if (!transport || stopped) return Promise.resolve([]); if (running) { again = true; return running; }
+      const got = []; // 途中で切れても、届いた分は使う
+      return running = once(got).then(() => { st.last = new Date().toISOString(); st.error = null; }, e => { st.error = String(e?.message || e); }).then(() => { if (got.length && !stopped) onChange(got); return got; }).finally(() => { running = null; if (again) { again = false; this.run(); } });
+    },
+  };
+}
+
+return { BATCH, slice, makeSync };
+})();
+const mjs_core_number_js = (() => {
+// 分数のまま計算する小さな数の道具（0.1+0.2 のようなずれを出さない）。
+function gcd(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { const t = a % b; a = b; b = t; } return a; }
+function lcm(a, b) { return a / gcd(a, b) * b; }
+function frac(n, d = 1) { if (!d) return null; if (d < 0) { n = -n; d = -d; } const g = gcd(n, d) || 1; return { n: n / g, d: d / g }; }
+function toHalf(s) {
+  return String(s).replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/[−ー–]/g, '-').replace(/　/g, ' ');
+}
+/** "12" "0.25" "1,200" "3/4" "1と1/6" を読む。読めなければ null。raw は約分前の分子と分母 */
+function parseNum(s) {
+  let t = toHalf(s).replace(/[,\s]/g, '');
+  let sign = 1;
+  if (t[0] === '-') { sign = -1; t = t.slice(1); }
+  let m;
+  if ((m = /^(\d+)と(\d+)\/(\d+)$/.exec(t))) {
+    const w = +m[1], n = +m[2], d = +m[3]; if (!d) return null;
+    return { ...frac(sign * (w * d + n), d), raw: { w, n, d } };
+  }
+  if ((m = /^(\d+)\/(\d+)$/.exec(t))) { if (!+m[2]) return null; return { ...frac(sign * +m[1], +m[2]), raw: { w: 0, n: +m[1], d: +m[2] } }; }
+  if ((m = /^(\d*)(?:\.(\d*))?$/.exec(t)) && (m[1] || m[2])) {
+    const k = (m[2] || '').length, d = 10 ** k;
+    return frac(sign * Number((m[1] || '0') + (m[2] || '')), d);
+  }
+  return null;
+}
+const eq = (a, b) => !!a && !!b && a.n === b.n && a.d === b.d;
+const add = (a, b) => frac(a.n * b.d + b.n * a.d, a.d * b.d);
+const sub = (a, b) => frac(a.n * b.d - b.n * a.d, a.d * b.d);
+const mul = (a, b) => frac(a.n * b.n, a.d * b.d);
+const div = (a, b) => frac(a.n * b.d, a.d * b.n);
+/** 四則とかっこの式を計算する（点検の道具の check 用） */
+function evalExpr(src) {
+  const s = toHalf(src).replace(/×/g, '*').replace(/÷/g, '/').replace(/\s/g, '');
+  let i = 0;
+  const fail = () => { throw new Error('式が読めない: ' + src); };
+  const atom = () => {
+    if (s[i] === '-') { i++; const v = atom(); return frac(-v.n, v.d); }
+    if (s[i] === '(') { i++; const v = sum(); if (s[i++] !== ')') fail(); return v; }
+    const m = /^\d+(\.\d+)?/.exec(s.slice(i)); if (!m) fail(); i += m[0].length; return parseNum(m[0]);
+  };
+  const prod = () => { let v = atom(); while (s[i] === '*' || s[i] === '/') { const o = s[i++], w = atom(); v = o === '*' ? mul(v, w) : div(v, w); if (!v) fail(); } return v; };
+  const sum = () => { let v = prod(); while (s[i] === '+' || s[i] === '-') { const o = s[i++], w = prod(); v = o === '+' ? add(v, w) : sub(v, w); } return v; };
+  const v = sum(); if (i !== s.length) fail(); return v;
+}
+/** 小数で書けるなら小数、だめなら分数の文字にする */
+function showNum(v) {
+  let d = v.d; while (d % 2 === 0) d /= 2; while (d % 5 === 0) d /= 5;
+  if (d === 1) return String(Number((v.n / v.d).toFixed(10)));
+  return `${v.n}/${v.d}`;
+}
+
+return { gcd, lcm, frac, toHalf, parseNum, eq, add, sub, mul, div, evalExpr, showNum };
+})();
+const mjs_core_generators_js = (() => {
+// 計算練習を作る。同じ種（seed）からは必ず同じ問題ができるので、まちがい直しでも同じ問題を出せる。
+const { frac, add, sub, mul, div, lcm, gcd, showNum } = mjs_core_number_js;
+
+function rng(seed) { // mulberry32
+  let a = seed >>> 0;
+  return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const int = (r, [lo, hi]) => lo + Math.floor(r() * (hi - lo + 1));
+/** 条件に合うまで引き直す。どうしても合わない範囲なら、点検の道具で気づけるようにエラーにする */
+function until(make, ok, name) { for (let i = 0; i < 2000; i++) { const v = make(); if (ok(v)) return v; } throw new Error(`generator ${name}: この範囲では問題が作れない`); }
+const F = v => v.d === 1 ? String(v.n) : `${v.n}/${v.d}`;
+const B = v => v.d === 1 ? String(v.n) : `{${v.n}/${v.d}}`;
+const within = (v, range) => !range || (v >= range[0] && v <= range[1]);
+
+function addLow(a, b) { // さくらんぼ計算の言葉
+  const big = Math.max(a, b), small = Math.min(a, b), need = 10 - big;
+  if (big < 10 && a + b > 10) return { hints: [`${big}は あと いくつで 10に なるかな？`, `${small}を ${need}と ${small - need}に わけよう。`], explain: `${big}は あと ${need}で 10。${small}を ${need}と ${small - need}に わける。\n${big}＋${need}＝10、10と ${small - need}で ${a + b}。` };
+  return { hints: ['10の まとまりと ばらに わけて かんがえよう。', `${big}から ${small} ふえると いくつかな？`], explain: `${big}に ${small}を たすと ${a + b}。` };
+}
+function subLow(a, b) {
+  if (a > 10 && a < 20 && b < 10 && b > a - 10) { const o = a - 10; return { hints: [`${a}を 10と ${o}に わけよう。`, `10から ${b}を ひくと いくつ？ のこった ${o}も たすよ。`], explain: `${a}を 10と ${o}に わける。10−${b}＝${10 - b}。\n${10 - b}＋${o}＝${a - b}。` }; }
+  return { hints: ['おなじ くらいどうしで ひこう。', `${b}に いくつ たすと ${a}に なるかな？`], explain: `${a}から ${b}を とると ${a - b}。\nたしかめ：${a - b}＋${b}＝${a}。` };
+}
+const carry = (a, b) => (a % 10) + (b % 10) >= 10;
+const borrow = (a, b) => (a % 10) < (b % 10);
+/** けた数 k の小数。最後のけたは 0 にしない */
+const dec = (r, range, k, name) => k ? until(() => frac(int(r, [Math.ceil(range[0] * 10 ** k), Math.floor(range[1] * 10 ** k)]), 10 ** k), v => v.d > 10 ** (k - 1) && (10 ** k) % v.d === 0 && Math.round(v.n * 10 ** k / v.d) % 10 !== 0, name) : frac(int(r, range));
+const S = v => showNum(v);
+const places = v => (S(v).split('.')[1] || '').length;
+
+const GENERATORS = {
+  // {a:[1,9], b:[1,9], sum:[11,18], carry:true}
+  add: (p, r) => { const [a, b] = until(() => [int(r, p.a), int(r, p.b)], ([a, b]) => within(a + b, p.sum) && (p.carry == null || carry(a, b) === p.carry), 'add'); return { prompt: `${a} ＋ ${b} ＝`, answer: String(a + b), check: `${a}+${b}`, ...addLow(a, b) }; },
+  // {a:[11,18], b:[2,9], diff:[1,9], borrow:true}
+  sub: (p, r) => { const [a, b] = until(() => [int(r, p.a), int(r, p.b)], ([a, b]) => a >= b && within(a - b, p.diff) && (p.borrow == null || borrow(a, b) === p.borrow), 'sub'); return { prompt: `${a} − ${b} ＝`, answer: String(a - b), check: `${a}-${b}`, ...subLow(a, b) }; },
+  // 3つの数 {a,b,c, ops:["+","-"], result:[0,20]}
+  three: (p, r) => {
+    const v = until(() => { const a = int(r, p.a), b = int(r, p.b), c = int(r, p.c), o1 = p.ops[int(r, [0, p.ops.length - 1])], o2 = p.ops[int(r, [0, p.ops.length - 1])]; const m = o1 === '+' ? a + b : a - b; return { a, b, c, o1, o2, m, t: o2 === '+' ? m + c : m - c }; }, v => v.m >= 0 && v.t >= 0 && within(v.t, p.result), 'three');
+    const s = o => o === '+' ? '＋' : '−';
+    return { prompt: `${v.a} ${s(v.o1)} ${v.b} ${s(v.o2)} ${v.c} ＝`, answer: String(v.t), check: `${v.a}${v.o1}${v.b}${v.o2}${v.c}`, hints: ['まえから じゅんばんに けいさんしよう。', `さきに ${v.a}${s(v.o1)}${v.b}。こたえは ${v.m}。`], explain: `${v.a}${s(v.o1)}${v.b}＝${v.m}。\n${v.m}${s(v.o2)}${v.c}＝${v.t}。` };
+  },
+  // かけ算（九九・整数） {a:[2,9], b:[1,9]}
+  mul: (p, r) => { const a = int(r, p.a), b = int(r, p.b); return { prompt: `${a} × ${b} ＝`, answer: String(a * b), check: `${a}*${b}`, hints: [`${a}の だんを となえてみよう。`, `${a}×${b - 1}＝${a * (b - 1)}。あと ${a} ふえるよ。`], explain: `${a}が ${b}こぶんで ${a * b}。` }; },
+  // わり算 {b:[2,9], q:[2,9], remainder:true} あまりありは答えが2つになる
+  div: (p, r) => { const b = int(r, p.b), q = int(r, p.q), m = p.remainder ? int(r, [1, b - 1]) : 0, a = b * q + m; return m ? { prompt: `${a} ÷ ${b} ＝`, answer: [String(q), String(m)], unit: [' あまり ', ''], hints: [`${b}の段で、${a}をこえない一番大きい数は？`, `${b}×${q}＝${b * q}`], explain: `${b}×${q}＝${b * q}、${a}−${b * q}＝${m}。だから ${q} あまり ${m}。` } : { prompt: `${a} ÷ ${b} ＝`, answer: String(q), check: `${a}/${b}`, hints: [`${b}の段で考えよう。`, `${b}×□＝${a}`], explain: `${b}×${q}＝${a} だから、答えは ${q}。` }; },
+  // 小数のたし算・ひき算 {a:[1,9], b:[1,9], da:1, db:2}
+  'dec-add': (p, r) => { const a = dec(r, p.a, p.da, 'dec-add'), b = dec(r, p.b, p.db, 'dec-add'), v = add(a, b); return { prompt: `${S(a)} ＋ ${S(b)} ＝`, answer: S(v), check: `${S(a)}+${S(b)}`, hints: ['小数点の{位置|いち}をそろえて書こう。', '同じ{位|くらい}どうしをたそう。'], explain: `小数点をそろえて、同じ{位|くらい}どうしをたすと ${S(v)}。` }; },
+  'dec-sub': (p, r) => { const [a, b] = until(() => [dec(r, p.a, p.da, 'dec-sub'), dec(r, p.b, p.db, 'dec-sub')], ([a, b]) => sub(a, b).n > 0, 'dec-sub'), v = sub(a, b); return { prompt: `${S(a)} − ${S(b)} ＝`, answer: S(v), check: `${S(a)}-${S(b)}`, hints: ['小数点の{位置|いち}をそろえて書こう。', 'けたが足りない所は 0 があると考えよう。'], explain: `小数点をそろえて、同じ{位|くらい}どうしをひくと ${S(v)}。` }; },
+  // 小数のかけ算 {a:[1,9], da:1, b:[1,9], db:1}
+  'dec-mul': (p, r) => { const a = dec(r, p.a, p.da, 'dec-mul'), b = dec(r, p.b, p.db, 'dec-mul'), v = mul(a, b), k = places(a) + places(b), ia = Math.round(a.n * 10 ** places(a) / a.d), ib = Math.round(b.n * 10 ** places(b) / b.d); return { prompt: `${S(a)} × ${S(b)} ＝`, answer: S(v), check: `${S(a)}*${S(b)}`, hints: [`まず小数点がないと考えて ${ia}×${ib} を計算しよう。`, `小数点より下のけた数は、合わせて ${k}つ。`], explain: `${ia}×${ib}＝${ia * ib}。\n小数点より下は合わせて${k}けただから、右から${k}けた目の前に小数点をうって ${S(v)}。` }; },
+  // わり切れる小数のわり算 {b:[1,9], db:1, q:[1,9], dq:1}
+  'dec-div': (p, r) => { const b = dec(r, p.b, p.db, 'dec-div'), q = dec(r, p.q, p.dq, 'dec-div'), a = mul(b, q), m = 10 ** places(b); return { prompt: `${S(a)} ÷ ${S(b)} ＝`, answer: S(q), check: `${S(a)}/${S(b)}`, hints: [`わる数を整数にするには、何倍すればいい？`, `両方を ${m}倍して ${S(mul(a, frac(m)))}÷${S(mul(b, frac(m)))} にしよう。`], explain: `わる数とわられる数を同じ ${m}倍にしても、{商|しょう}は変わらない。\n${S(mul(a, frac(m)))}÷${S(mul(b, frac(m)))}＝${S(q)}。\nたしかめ：${S(b)}×${S(q)}＝${S(a)}。` }; },
+  // 分数のたし算・ひき算 {den:[2,9], same:false}
+  'frac-add': (p, r) => fracSum(p, r, 1), 'frac-sub': (p, r) => fracSum(p, r, -1),
+  // 分数のかけ算・わり算（6年） {den:[2,9]}
+  'frac-mul': (p, r) => { const [a, b] = twoFrac(p, r, 'frac-mul'), v = mul(a, b); return { prompt: `${B(a)} × ${B(b)} ＝`, answer: F(v), check: `(${F(a)})*(${F(b)})`, hints: ['分子どうし、分母どうしをかけよう。', 'とちゅうで{約分|やくぶん}できるか見よう。'], explain: `分子 ${a.n}×${b.n}、分母 ${a.d}×${b.d}。{約分|やくぶん}して ${B(v)}。` }; },
+  'frac-div': (p, r) => { const [a, b] = twoFrac(p, r, 'frac-div'), v = div(a, b), i = frac(b.d, b.n); return { prompt: `${B(a)} ÷ ${B(b)} ＝`, answer: F(v), check: `(${F(a)})/(${F(b)})`, hints: ['わる数の{逆数|ぎゃくすう}をかけよう。', `${B(b)} の{逆数|ぎゃくすう}は ${B(i)}。`], explain: `${B(a)}×${B(i)} を計算して ${B(v)}。` }; },
+  // 約分 {den:[2,9], k:[2,6]}
+  reduce: (p, r) => { const a = until(() => { const d = int(r, p.den); return { n: int(r, [1, d - 1]), d }; }, v => v.d > 1 && gcd(v.n, v.d) === 1, 'reduce'), k = int(r, p.k); return { prompt: `{${a.n * k}/${a.d * k}} を {約分|やくぶん}しよう。`, answer: `${a.n}/${a.d}`, check: `${a.n * k}/${a.d * k}`, hints: ['分母と分子の両方をわり切れる数は？', `最大{公約数|こうやくすう}は ${k}。`], explain: `分母と分子を ${k} でわると {${a.n}/${a.d}}。` }; },
+  lcm: (p, r) => { const [a, b] = until(() => [int(r, p.a), int(r, p.b)], ([a, b]) => a < b && lcm(a, b) <= (p.max || 100), 'lcm'), v = lcm(a, b); return { prompt: `${a} と ${b} の最小{公倍数|こうばいすう}は？`, answer: String(v), hints: [`${b} の倍数を小さい順に書こう。`, `その中で ${a} でもわり切れる、一番小さい数は？`], explain: `${b} の倍数を小さい順に見ると、はじめて ${a} でわり切れるのは ${v}。` }; },
+  gcd: (p, r) => { const [a, b] = until(() => [int(r, p.a), int(r, p.b)], ([a, b]) => a < b && gcd(a, b) > 1, 'gcd'), v = gcd(a, b); return { prompt: `${a} と ${b} の最大{公約数|こうやくすう}は？`, answer: String(v), hints: [`${a} の約数を全部書こう。`, `その中で ${b} もわり切れる、一番大きい数は？`], explain: `${a} の約数の中で、${b} もわり切れる一番大きい数は ${v}。` }; },
+  // 割合 {base:[200,3000], step:100, rate:[5,90], rateStep:5, ask:"part"|"rate"}
+  percent: (p, r) => {
+    const st = p.step || 100, rs = p.rateStep || 5;
+    const [b, t] = until(() => [int(r, [p.base[0] / st, p.base[1] / st].map(Math.round)) * st, int(r, [p.rate[0] / rs, p.rate[1] / rs].map(Math.round)) * rs], ([b, t]) => b > 0 && t > 0 && b * t % 100 === 0, 'percent'), v = b * t / 100;
+    return p.ask === 'rate' ? { prompt: `${b}円をもとにすると、${v}円は何％？`, answer: String(t), unit: '％', check: `${v}/${b}*100`, hints: ['{割合|わりあい}＝くらべる量÷もとにする量。', `${v}÷${b} を計算して、100倍しよう。`], explain: `${v}÷${b}＝${S(frac(t, 100))}。100倍して ${t}％。` }
+      : { prompt: `${b}円の ${t}％ は何円？`, answer: String(v), unit: '円', check: `${b}*${t}/100`, hints: [`${t}％を小数で表すと？`, `${b}×${S(frac(t, 100))}`], explain: `${t}％は ${S(frac(t, 100))}。\n${b}×${S(frac(t, 100))}＝${v}。` };
+  },
+  // とけいを読む {step:30}（30＝なんじはん、5、1）
+  clock: (p, r) => {
+    const h = int(r, [1, 12]), m = int(r, [0, 60 / p.step - 1]) * p.step;
+    return { prompt: 'なんじ なんぷん ですか。', svg: clockSvg(h, m), answer: [String(h), String(m)], unit: ['じ', 'ふん'], hints: ['みじかい はりが なんじ、ながい はりが なんぷん。', `みじかい はりは ${h}を ${m ? 'すぎた ところ' : 'さして いるよ'}。`], explain: `みじかい はりで ${h}じ。ながい はりで ${m}ふん。` };
+  },
+};
+function twoFrac(p, r, name) {
+  const one = () => { const d = int(r, p.den); return frac(int(r, [1, d - 1]), d); };
+  return until(() => [one(), one()], ([a, b]) => a.d > 1 && b.d > 1 && lcm(a.d, b.d) <= (p.maxDen || 40), name);
+}
+function fracSum(p, r, sign) {
+  const name = sign > 0 ? 'frac-add' : 'frac-sub';
+  const [a, b] = until(() => twoFrac(p, r, name), ([a, b]) => (p.same ? a.d === b.d : a.d !== b.d) && (sign > 0 || a.n * b.d > b.n * a.d), name);
+  const L = lcm(a.d, b.d), x = a.n * L / a.d, y = b.n * L / b.d, v = sign > 0 ? add(a, b) : sub(a, b), s = sign > 0 ? '＋' : '−', t = x + sign * y;
+  return { prompt: `${B(a)} ${s} ${B(b)} ＝`, answer: F(v), check: `${F(a)}${sign > 0 ? '+' : '-'}${F(b)}`, hints: p.same ? ['分母が同じだから、分子だけ計算しよう。', '答えは{約分|やくぶん}できるかな？'] : [`分母を ${a.d} と ${b.d} の最小{公倍数|こうばいすう}にそろえよう。`, `分母を ${L} にすると {${x}/${L}} ${s} {${y}/${L}}。`], explain: `{${x}/${L}}${s}{${y}/${L}}＝{${t}/${L}}${v.d !== L ? `。{約分|やくぶん}して ${B(v)}` : ''}。` };
+}
+function clockSvg(h, m) {
+  const at = (deg, len) => { const t = deg * Math.PI / 180; return [(100 + len * Math.sin(t)).toFixed(1), (100 - len * Math.cos(t)).toFixed(1)]; };
+  let s = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="94" fill="#fff" stroke="#1d2b4f" stroke-width="5"/>';
+  for (let i = 0; i < 60; i++) { const [a, b] = at(i * 6, 90), [c, d] = at(i * 6, i % 5 ? 86 : 81); s += `<path d="M${a} ${b}L${c} ${d}" stroke="#1d2b4f" stroke-width="${i % 5 ? 1.2 : 3}"/>`; }
+  for (let i = 1; i <= 12; i++) { const [x, y] = at(i * 30, 68); s += `<text x="${x}" y="${y}" font-size="19" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#1d2b4f">${i}</text>`; }
+  const [hx, hy] = at((h % 12) * 30 + m / 2, 42), [mx, my] = at(m * 6, 76);
+  return s + `<path d="M100 100L${hx} ${hy}" stroke="#e2336b" stroke-width="8" stroke-linecap="round"/><path d="M100 100L${mx} ${my}" stroke="#1277b5" stroke-width="5" stroke-linecap="round"/><circle cx="100" cy="100" r="6" fill="#1d2b4f"/></svg>`;
+}
+/** generator つきの問題から、種 seed の1問を作る */
+function instantiate(q, seed) {
+  const g = GENERATORS[q.generator.name]; if (!g) throw new Error('知らない generator: ' + q.generator.name);
+  const made = g(q.generator, rng(seed * 7919 + [...q.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) | 0, 7)));
+  return { ...q, ...made, prompt: q.prompt ? `${q.prompt}\n${made.prompt}` : made.prompt, type: 'number', key: `${q.id}#${seed}`, generator: undefined };
+}
+
+return { rng, GENERATORS, clockSvg, instantiate };
+})();
+const mjs_core_content_js = (() => {
+// 単元表と単元の中身をまとめて引けるようにする。
+const { instantiate } = mjs_core_generators_js;
+const { monthPos } = mjs_core_dates_js;
+
+const SUBJECTS = {
+  kokugo: { g: 'こくご', n: '国語', c: '#e2336b', soft: '#ffe6ee', i: '文' },
+  sansu: { g: 'さんすう', n: '算数', c: '#1277b5', soft: '#e0f2fd', i: '＋' },
+  rika: { g: 'りか', n: '理科', c: '#21803a', soft: '#e2f6e4', i: '芽' },
+  shakai: { g: 'しゃかい', n: '社会', c: '#b25a00', soft: '#ffeed6', i: '地' },
+  eigo: { g: 'えいご', n: '英語', c: '#7048c4', soft: '#eee7fc', i: 'A' },
+};
+const subjectsFor = grade => grade <= 2 ? ['kokugo', 'sansu'] : ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'];
+
+/** 1年生の4月を0とした月の通し番号 */
+const absOf = u => (u.months?.length ? u.months : [4]).map(m => (u.grade - 1) * 12 + monthPos(m));
+
+function makeContent(table, files) {
+  const byUnit = new Map(), byQ = new Map();
+  for (const f of files) {
+    const meta = table.find(u => u.unitId === f.unitId); if (!meta) continue;
+    const passages = Object.fromEntries((f.passages || []).map(p => [p.id, p]));
+    const questions = f.questions.map(q => ({ ...q, key: q.id, ver: f.version, unitId: f.unitId, subject: meta.subject, grade: meta.grade, passage: passages[q.passageId] }));
+    const u = { ...meta, abs: absOf(meta), lesson: f.lesson || [], questions, practice: questions.filter(q => !q.test), tests: questions.filter(q => q.test) };
+    byUnit.set(f.unitId, u); for (const q of questions) byQ.set(q.id, q);
+  }
+  const units = table.map(u => ({ ...u, ready: byUnit.has(u.unitId), abs: absOf(u) }))
+    .sort((a, b) => a.grade - b.grade || (a.order ?? 0) - (b.order ?? 0));
+  return {
+    units, unit: id => byUnit.get(id),
+    /** 記録に残した番号（計算練習は 番号#種）から問題を出す。もうない問題は null */
+    question(key) {
+      const [id, seed] = key.split('#'), q = byQ.get(id); if (!q) return null;
+      if (q.generator) return seed == null ? null : instantiate(q, Number(seed));
+      return q;
+    },
+  };
+}
+
+return { SUBJECTS, subjectsFor, makeContent };
+})();
+const mjs_ui_sound_js = (() => {
+// 効果音（その場で合成）と、端末の読み上げ。
+let ctx = null;
+const soundState = { on: true };
+function tone(freq, at, len, type = 'sine', vol = .12) {
+  const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, ctx.currentTime + at); g.gain.linearRampToValueAtTime(vol, ctx.currentTime + at + .015); g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + at + len);
+  o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + len + .02);
+}
+function play(name) {
+  if (!soundState.on) return;
+  try {
+    ctx ||= new (globalThis.AudioContext || globalThis.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume();
+    if (name === 'ok') { tone(784, 0, .16, 'triangle'); tone(1175, .1, .3, 'triangle'); }
+    else if (name === 'ng') { tone(330, 0, .18); tone(277, .13, .25); }
+    else if (name === 'stroke') tone(988, 0, .07, 'triangle', .06);
+    else if (name === 'done') [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .12, .35, 'triangle'));
+  } catch { /* 音が出せない端末では鳴らさない */ }
+}
+const canSpeak = () => 'speechSynthesis' in globalThis && typeof SpeechSynthesisUtterance === 'function';
+/** その言葉の声があるか。声の一覧がまだ来ていない時は null（わからない） */
+function hasVoice(lang) { if (!canSpeak()) return false; const v = speechSynthesis.getVoices(); return v.length ? v.some(x => x.lang.replace('_', '-').toLowerCase().startsWith(lang.slice(0, 2).toLowerCase())) : null; }
+const GOOD = /Samantha|Ava|Allison|Kyoko|O-?ren|Google US|Natural|Aria|Nanami/i;
+function speak(text, lang = 'en-US', rate = .9) {
+  if (!canSpeak()) return false;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.rate = rate;
+  const vs = speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+  const v = vs.find(v => GOOD.test(v.name) && v.lang.replace('_', '-') === lang) || vs.find(v => v.lang.replace('_', '-') === lang) || vs[0]; if (v) u.voice = v;
+  speechSynthesis.speak(u); return true;
+}
+const hush = () => { if (canSpeak()) speechSynthesis.cancel(); };
+if (canSpeak()) speechSynthesis.getVoices();
+
+return { soundState, play, canSpeak, hasVoice, speak, hush };
+})();
+const mjs_ui_transport_js = (() => {
+// 同期の相手とのやりとり。受け口は1つの URL で、POST の本文（JSON の文字）だけを使う。合言葉は URL に入れず本文に入れる。
+//   送る      {op:"push", key, events:[…]}            → {ok:true}
+//   受け取る  {op:"pull", key, after:cursor, limit:n}  → {ok:true, events:[…], cursor, more}
+//   だめな時  {ok:false, error:"…"}
+// 受け口の場所と合言葉は、端末で入れる（store.state.link）。コードや公開するファイルには書かない。
+// content-type を text/plain にしているのは、Google Apps Script が事前確認（OPTIONS）に答えないため。
+const { BATCH } = mjs_core_sync_js;
+
+/** 送ってよい場所。手元の試し用と、Google Apps Script の受け口（後ろに何も付かない形）だけ */
+const ALLOWED = [/^http:\/\/(localhost|127\.0\.0\.1):\d+\/hub$/, /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,200}\/exec$/];
+const allowed = url => ALLOWED.some(r => r.test(url));
+
+function makeTransport({ url, key }, fetcher = (...a) => fetch(...a)) {
+  if (!allowed(url)) throw new Error('この場所には、まだつなげません');
+  const call = async body => {
+    let r, j; const signal = globalThis.AbortSignal?.timeout?.(90000);
+    try { r = await fetcher(url, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, key }), signal }); } catch { throw new Error('通信できません。Wi-Fi などを確かめて、もう一度ためしてください'); }
+    try { if (!r.ok) throw 0; j = await r.json(); } catch { throw new Error('受け口から返事がありません。少し待って、もう一度ためしてください'); }
+    if (!j?.ok) throw new Error(j?.error === 'つなげません' ? '受け口の場所か合言葉がちがいます。もう一度入れてください' : j?.error === '受け口がこみ合っています' ? 'こみ合っています。少し待って、もう一度ためしてください' : j?.error || '受け口がことわりました'); return j;
+  };
+  return { push: events => call({ op: 'push', events }), pull: after => call({ op: 'pull', after: after ?? null, limit: BATCH }) };
+}
+
+return { ALLOWED, allowed, makeTransport };
+})();
+const mjs_ui_app_js = (() => {
+// 画面どうしで使うもの：記録、同期、読みこんだデータ、画面の切りかえ、言葉の使い分け。
+const { openStore, browserLog } = mjs_core_store_js;
+const { openLog, makeEvent, applyEvent, replay, kidIds } = mjs_core_log_js;
+const { makeSync } = mjs_core_sync_js;
+const { makeContent } = mjs_core_content_js;
+const { dayKey, gradeOf } = mjs_core_dates_js;
+const { soundState, hush } = mjs_ui_sound_js;
+const { makeTransport } = mjs_ui_transport_js;
+
+const store = openStore();
+const app = { kid: null, content: null, index: null, strokes: null, grade: 1, current: null };
+/** 親のスマホ用の入口（oya.html）で開いているか */
+const parentOnly = document.documentElement.dataset.entry === 'parent' || globalThis.location.hash === '#oya';
+const root = document.getElementById('app');
+const today = () => dayKey();
+const low = () => app.grade <= 2;
+/** 低学年の言葉と高学年の言葉を使い分ける */
+const L = (g1, g5) => low() ? g1 : g5;
+const save = () => { store.save(); if (store.error) toast('記録を保存できませんでした。端末の空きを確認してください'); };
+
+/* ---- 記録帳と同期 ---- */
+/** 開いた後に入る：log 記録帳 / sync 同期 / volatile この端末では閉じると消える。後から入れかわるので、必ず book.log のように読む */
+const book = { log: null, sync: null, volatile: false };
+async function openBook() {
+  const b = await browserLog(); book.volatile = b.volatile; book.log = await openLog(b); startSync();
+  rebuild(); // 前に閉じた時、届いたまま当てはめていない記録があるかもしれないので、毎回作り直す
+  // 記録帳ができる前からいる子は、名前の記録を足す
+  for (const k of store.state.kids) if (!book.log.events(k.id).some(e => e.type === 'kid')) book.log.add([makeEvent(store.state.device, k.id, 'kid', { name: k.name, entry: k.entry, color: k.color })]);
+}
+function startSync() { book.sync?.stop(); let t = null; try { if (store.state.link) t = makeTransport(store.state.link); } catch (e) { console.warn(e.message); } book.sync = makeSync({ log: book.log, transport: t, onChange: arrived }); }
+/** ほかの端末とつなぐ（link = {url, key}）。null で切る。つながらなければエラーを投げ、前のままにする */
+async function connect(link) {
+  if (link) { const t = makeTransport(link); await t.pull(null); await book.log.setMeta('cursor', null); await book.log.resend(); }
+  store.state.link = link || undefined; save(); startSync(); await book.sync.run();
+}
+let timer = null; const soon = ms => { clearTimeout(timer); timer = setTimeout(() => book.sync?.run(), ms); };
+/** できごとを1つ残す。状態へ当てはめる・記録帳に足す・同期を頼む、をここでまとめて行う */
+function emit(kid, type, fields = {}, now = new Date()) {
+  const e = makeEvent(store.state.device, kid.id, type, fields, now), out = applyEvent(kid, e); book.log.add([e]); save(); soon(3000);
+  book.log.flush().then(() => { if (book.log.error) toast('記録を保存できませんでした。端末の空きを確認してください'); }); return { e, ...out };
+}
+function addKid({ name, entry, color }) { const id = 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), k = replay(id, []); store.state.kids.push(k); emit(k, 'kid', { name, entry, color }); return k; }
+let pending = false;
+/** 記録帳から、全員の今の状態を作り直す */
+function rebuild() {
+  const all = book.log.events(), old = store.state.kids, ids = [...new Set([...old.map(k => k.id), ...kidIds(all)])];
+  store.state.kids = ids.map(id => { const was = old.find(k => k.id === id), k = replay(id, all); if (was && (was.cnt || 0) > k.cnt) return was; k.today = was?.today || null; return k; }).filter(k => !k.gone);
+  if (app.kid) app.kid = store.state.kids.find(k => k.id === app.kid.id) || null; pending = false; save();
+}
+/** ほかの端末の記録が届いた時。学習の途中なら、終わってから当てはめる */
+function arrived() {
+  if (document.documentElement.dataset.view === 'play' || document.documentElement.dataset.view === 'write') { pending = true; return; }
+  rebuild(); const v = document.documentElement.dataset.view, typing = [...document.querySelectorAll('input:not([type=radio]),textarea')].some(i => i.value && i.type !== 'password');
+  if (v === 'parent' && !typing) { const y = scrollY; go(...last).then(() => scrollTo(0, y)); } else if (v === 'home' || v === 'who') go(app.kid || v === 'who' ? v : 'who'); else if (v === 'setup' && store.state.kids.length) go('who'); else if (v === 'parent') toast('新しい記録が届きました。画面を切りかえると出ます');
+}
+async function wipe() { clearTimeout(timer); store.reset(); startSync(); await book.log.clear(); app.kid = null; }
+const backupText = () => store.exportText(book.log.events());
+function restore(text) { const ev = store.importText(text); book.log.add(ev); rebuild(); }
+
+/* ---- データ ---- */
+const cache = {};
+async function getData(name) {
+  if (cache[name]) return cache[name];
+  if (globalThis.__DATA__) return cache[name] = globalThis.__DATA__[name];
+  const r = await fetch(`data/${name}.json`); if (!r.ok) throw new Error(`${name} を読めません (${r.status})`);
+  return cache[name] = await r.json();
+}
+async function loadKid(kid) {
+  app.index = await getData('index'); app.kid = kid; app.grade = gradeOf(kid, today());
+  const gs = app.index.grades.filter(g => Math.abs(g - app.grade) <= 1);
+  const files = (await Promise.all(gs.map(g => getData(`content-g${g}`)))).flat();
+  app.content = makeContent(app.index.units.filter(u => Math.abs(u.grade - app.grade) <= 1), files);
+  soundState.on = kid.settings.sound !== false;
+  return app;
+}
+async function loadStrokes() { return app.strokes ||= (await getData('strokes')).strokes; }
+
+/* ---- 画面 ---- */
+const views = {}; let leave = null, last = ['who', {}];
+const view = (name, fn) => { views[name] = fn; };
+async function go(name, args = {}) {
+  leave?.(); leave = null; hush(); document.querySelectorAll('.sheet,.modal').forEach(e => e.remove());
+  if (pending && name !== 'play' && name !== 'write') rebuild();
+  if (name === 'home' && !app.kid) name = 'who';
+  last = [name, args]; const H = document.documentElement.dataset;
+  H.view = name; H.level = app.kid && !/^(who|setup|parent|pin|viewer)$/.test(name) ? (low() ? 'low' : 'high') : 'high'; H.color = app.kid?.color || 'sky';
+  root.innerHTML = ''; const el = document.createElement('div'); el.className = 'view v-' + name; root.append(el);
+  try { leave = (await views[name](el, args)) || null; } catch (e) { console.error(e); el.innerHTML = `<div class="page center"><p>画面を出せませんでした。</p><p class="small">${String(e.message || e).replace(/</g, '&lt;')}</p><button class="btn main" id="re">もう一度ひらく</button></div>`; el.querySelector('#re').onclick = () => location.reload(); }
+  scrollTo(0, 0);
+}
+const $ = (el, s) => el.querySelector(s);
+/** data-act を持つボタンをまとめて受ける */
+function acts(el, map) { el.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && el.contains(b) && !b.disabled && map[b.dataset.act]) map[b.dataset.act](b, e); }); }
+function toast(t) { document.querySelector('.toast')?.remove(); const d = document.createElement('div'); d.className = 'toast'; d.setAttribute('role', 'status'); d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 3200); }
+function modal(html, buttons) {
+  return new Promise(res => {
+    const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="box" role="dialog" aria-modal="true">${html}<div class="btns">${buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-i="${i}">${b.t}</button>`).join('')}</div></div>`;
+    m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { m.remove(); res(buttons[b.dataset.i].v); } }; document.body.append(m); m.querySelector('button').focus();
+  });
+}
+
+return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, emit, addKid, wipe, backupText, restore, getData, loadKid, loadStrokes, view, go, $, acts, toast, modal };
+})();
+const mjs_ui_art_js = (() => {
+// キャラクターと絵。すべて自作の SVG。
+const COLORS = { sun: ['#ffb51c', '#ffe7ae'], sky: ['#2aa5e6', '#c9ecfc'], pink: ['#ff6f9c', '#ffd9e5'], leaf: ['#48b85c', '#d2f1d5'] };
+function mascot(mood = 'smile', color = 'sky') {
+  const [c, s] = COLORS[color] || COLORS.sky;
+  const eye = mood === 'cheer' ? '<path d="M31 57q6-8 12 0M57 57q6-8 12 0" class="ln"/>' : mood === 'sleep' ? '<path d="M31 56q6 5 12 0M57 56q6 5 12 0" class="ln"/>'
+    : `<g class="blink"><circle cx="37" cy="56" r="6" fill="#1d2b4f"/><circle cx="63" cy="56" r="6" fill="#1d2b4f"/><circle cx="${mood === 'think' ? 40 : 39}" cy="${mood === 'think' ? 53 : 54}" r="2.2" fill="#fff"/><circle cx="${mood === 'think' ? 66 : 65}" cy="${mood === 'think' ? 53 : 54}" r="2.2" fill="#fff"/></g>`;
+  const mouth = mood === 'cheer' ? '<path d="M41 66q9 14 18 0z" fill="#c2185b" stroke="#1d2b4f" stroke-width="2.5" stroke-linejoin="round"/>' : mood === 'think' ? '<path d="M45 70q5-4 10 0" class="ln"/>' : '<path d="M43 67q7 7 14 0" class="ln"/>';
+  const arms = mood === 'cheer' ? `<path d="M17 58Q4 48 8 36M83 58Q96 48 92 36" stroke="${c}" stroke-width="9" stroke-linecap="round" fill="none"/>` : mood === 'think' ? `<path d="M80 74Q78 84 60 80" stroke="${c}" stroke-width="9" stroke-linecap="round" fill="none"/>` : '';
+  return `<svg class="mascot ${mood}" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 30c-2-11 3-20 12-24-1 11-4 18-12 24z" fill="#3fa653"/><path d="M50 30c-4-9-11-13-20-12 4 8 11 12 20 12z" fill="#7ed28b"/>${arms}<path d="M50 28c24 0 37 14 37 35S72 96 50 96 13 84 13 63s13-35 37-35z" fill="${c}"/><ellipse cx="50" cy="74" rx="24" ry="17" fill="${s}"/>${eye}<ellipse cx="26" cy="66" rx="5" ry="3.2" fill="#ff6f9c" opacity=".7"/><ellipse cx="74" cy="66" rx="5" ry="3.2" fill="#ff6f9c" opacity=".7"/>${mouth}</svg>`;
+}
+const I = (d, extra = '') => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
+const ICON = {
+  back: I('<path d="M15 5l-7 7 7 7"/>'), close: I('<path d="M6 6l12 12M18 6L6 18"/>'), check: I('<path d="M5 13l4.5 4.5L19 7"/>'),
+  sound: I('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 010 6M18 6.5a8 8 0 010 11"/>'), slow: I('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 010 6"/>'),
+  play: I('<path d="M8 5v14l11-7z"/>'),
+  bulb: I('<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5.9 1.2.9 2V16h5.2v-.1c0-.8.3-1.5.9-2A6 6 0 0012 3z"/>'), pen: I('<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/>'),
+  redo: I('<path d="M5 12a7 7 0 107-7H7M10 2L7 5l3 3"/>'), book: I('<path d="M12 6c-2-1.6-5-2-8-1.7V18c3-.3 6 .1 8 1.7 2-1.6 5-2 8-1.7V4.300C17 4 14 4.400 12 6zM12 6v13.500"/>'),
+  crown: I('<path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z" fill="#ffc93c"/>'), home: I('<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>'), people: I('<circle cx="9" cy="8" r="3.200"/><path d="M3 20c0-4 2.500-6.500 6-6.500s6 2.500 6 6.500M16 5.500a3 3 0 010 5.500M18 14c2 1 3 3 3 6"/>'),
+  flag: I('<path d="M6 21V4M6 5h11l-2.500 3.500L17 12H6"/>'), calc: I('<path d="M7 4v6M4 7h6M14 7h6M5 15l4 4M9 15l-4 4M14 15h6M14 19h6"/>'), del: I('<path d="M9 6h11v12H9l-6-6zM12 10l4 4M16 10l-4 4"/>'),
+};
+const coin = '<i class="coin" aria-hidden="true">か</i>';
+
+return { COLORS, mascot, ICON, coin };
+})();
+const mjs_core_strokes_js = (() => {
+// 書き順の判定。座標は KanjiVG の 109×109 のます。
+function parsePath(d) {
+  const tok = d.match(/[MmCcSsLl]|-?\d*\.?\d+/g) || [];
+  const pts = []; let i = 0, x = 0, y = 0, cx = 0, cy = 0, cmd = '';
+  const num = () => Number(tok[i++]);
+  while (i < tok.length) {
+    if (/[A-Za-z]/.test(tok[i])) cmd = tok[i++];
+    const rel = cmd === cmd.toLowerCase(), ox = rel ? x : 0, oy = rel ? y : 0, C = cmd.toUpperCase();
+    if (C === 'M' || C === 'L') { x = ox + num(); y = oy + num(); pts.push([x, y]); cx = x; cy = y; if (C === 'M') cmd = rel ? 'l' : 'L'; continue; }
+    let x1, y1;
+    if (C === 'C') { x1 = ox + num(); y1 = oy + num(); } else { x1 = 2 * x - cx; y1 = 2 * y - cy; }
+    const x2 = ox + num(), y2 = oy + num(), x3 = ox + num(), y3 = oy + num();
+    for (let k = 1; k <= 10; k++) {
+      const t = k / 10, u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, e = t * t * t;
+      pts.push([a * x + b * x1 + c * x2 + e * x3, a * y + b * y1 + c * y2 + e * y3]);
+    }
+    cx = x2; cy = y2; x = x3; y = y3;
+  }
+  return pts;
+}
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const pathLength = p => p.reduce((s, q, i) => i ? s + dist(q, p[i - 1]) : 0, 0);
+function resample(pts, n = 24) {
+  if (pts.length < 2) return Array.from({ length: n }, () => [...pts[0]]);
+  const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + dist(pts[i], pts[i - 1]));
+  const L = d[d.length - 1], out = []; let j = 0;
+  for (let k = 0; k < n; k++) {
+    const t = L * k / (n - 1); while (j < d.length - 2 && d[j + 1] < t) j++;
+    const r = Math.min(1, Math.max(0, (t - d[j]) / (d[j + 1] - d[j] || 1)));
+    out.push([pts[j][0] + (pts[j + 1][0] - pts[j][0]) * r, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * r]);
+  }
+  return out;
+}
+const mean = (a, b) => a.reduce((s, p, i) => s + dist(p, b[i]), 0) / a.length;
+const center = p => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
+const move = (p, c) => p.map(q => [q[0] - c[0], q[1] - c[1]]);
+/** 指のふるえをならす（長さがふるえの分だけのびるのを防ぐ） */
+const smooth = p => { for (let k = 0; k < 3; k++) p = p.map((q, i) => i && i < p.length - 1 ? [(p[i - 1][0] + q[0] * 2 + p[i + 1][0]) / 4, (p[i - 1][1] + q[1] * 2 + p[i + 1][1]) / 4] : q); return p; };
+function prepare(paths) {
+  return paths.map(d => { const pts = smooth(resample(parsePath(d))); return { d, pts, len: pathLength(pts) }; });
+}
+function compare(U, len, ref, T) {
+  const cu = center(U), cr = center(ref.pts), off = dist(cu, cr);
+  const u = move(U, cu), r = move(ref.pts, cr), rev = [...r].reverse();
+  const f = mean(u, r), b = mean(u, rev), ratio = len / Math.max(ref.len, 1);
+  const place = off < T * 1.15, size = ratio > .4 && ratio < 2.3 || Math.abs(len - ref.len) < 9;
+  const shapeT = Math.min(T * .8, 4 + ref.len * .22);
+  const reversed = b < f * .75;
+  return { ok: place && size && !reversed && f < shapeT, rev: place && size && reversed && b < shapeT, score: off * .7 + Math.min(f, b) };
+}
+const apart = (a, b) => mean(a.pts, b.pts);
+/** 書いた1画を見る。T は許す広さ（なぞり書き 14、見ないで書く 18 くらい）。
+ * drift は、この字でここまでに書いた画の平均のずれ。字全体が少しずれた書き方をまちがいにしないために使う */
+function judgeStroke(points, refs, cur, T = 14, drift = [0, 0]) {
+  if (pathLength(points) < 4) return { kind: 'tiny' };
+  const U = move(smooth(resample(points)), drift), len = pathLength(U), me = compare(U, len, refs[cur], T);
+  let best = -1, bestScore = Infinity;
+  for (let i = cur + 1; i < refs.length; i++) {
+    const c = compare(U, len, refs[i], T);
+    if ((c.ok || c.rev) && c.score < bestScore) { best = i; bestScore = c.score; }
+  }
+  // 今の画にも合うが、先の画の方にずっと近い時は「順番ちがい」。濁点のように近すぎる2画は、どちらが先か見分けられないので通す
+  if ((me.ok || me.rev) && best >= 0 && apart(refs[cur], refs[best]) > 7.5 && me.score > 6 && bestScore < me.score * .5) return { kind: 'order', other: best };
+  if (me.ok) { const u = center(U), r = center(refs[cur].pts); return { kind: 'ok', off: [u[0] - r[0] + drift[0], u[1] - r[1] + drift[1]] }; }
+  if (me.rev) return { kind: 'reverse' };
+  if (best >= 0) return { kind: 'order', other: best };
+  return { kind: 'shape' };
+}
+function directionWord(pts) {
+  const [sx, sy] = pts[0], [ex, ey] = pts[pts.length - 1], dx = ex - sx, dy = ey - sy;
+  const h = dx > 0 ? '左' : '右', v = dy > 0 ? '上' : '下', h2 = dx > 0 ? '右' : '左', v2 = dy > 0 ? '下' : '上';
+  if (Math.abs(dx) > Math.abs(dy) * 2) return `${h}から${h2}へ`;
+  if (Math.abs(dy) > Math.abs(dx) * 2) return `${v}から${v2}へ`;
+  return `${h}${v}から${h2}${v2}へ`;
+}
+/** ここまでの画のずれから、次の画の drift を出す */
+function driftOf(offs) { if (!offs.length) return [0, 0]; const m = center(offs), k = offs.length / (offs.length + 1); return [m[0] * k, m[1] * k]; }
+/** 1字分のまちがいの数から正解かどうか。順番・向きは1つでもちがえば不正解、形は1回（10画以上は2回）まで許す */
+function kanjiOk(m) { return m.order === 0 && m.reverse === 0 && m.shape <= (m.total >= 10 ? 2 : 1); }
+
+return { parsePath, pathLength, resample, prepare, judgeStroke, directionWord, driftOf, kanjiOk };
+})();
+const mjs_core_grade_js = (() => {
+// 採点。画面から切りはなしてあるので試験しやすい。
+const { parseNum, eq } = mjs_core_number_js;
+const { kanjiOk } = mjs_core_strokes_js;
+
+const TYPES = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'kanji-write', 'listen', 'free'];
+const asList = v => Array.isArray(v) ? v : [v];
+const choiceText = c => typeof c === 'string' ? c : (c.text ?? '');
+const kanaNorm = s => toHalfKeepBar(s).replace(/\s+/g, ' ').trim();
+function toHalfKeepBar(s) { return String(s).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').replace(/[’‘]/g, "'"); }
+const sameKana = (a, b, strict) => { const x = kanaNorm(a), y = kanaNorm(b); return strict ? x === y : x.toLowerCase() === y.toLowerCase(); };
+
+/**
+ * response の形: number=文字の配列 / choice・listen=番号 / multi=番号の配列 / order=文字の配列
+ *   match=左の順に、えらんだ右の番号 / kana=文字 / kanji-write=[{total,order,reverse,shape}] / free=文字
+ * 返り値: ok（true/false/null は親が見る） note: 'reduce' は「値は合っているが約分がまだ」
+ */
+function gradeAnswer(q, r) {
+  switch (q.type) {
+    case 'number': {
+      const want = asList(q.answer); let reduce = false;
+      if (!Array.isArray(r) || r.length !== want.length) return { ok: false };
+      for (let i = 0; i < want.length; i++) {
+        const a = parseNum(r[i]), b = parseNum(want[i]);
+        if (!eq(a, b)) return { ok: false };
+        if (a.raw && !q.anyForm && (a.raw.d !== a.d && !(a.raw.d === 1) || (a.raw.w && a.raw.n >= a.raw.d))) reduce = true;
+      }
+      return reduce ? { ok: false, note: 'reduce' } : { ok: true };
+    }
+    case 'choice': case 'listen': return { ok: r === q.answer };
+    case 'multi': { const a = [...r].sort().join(), b = [...q.answer].sort().join(); return { ok: a === b }; }
+    case 'order': return { ok: [q.items, ...(q.accept || [])].some(o => o.length === r.length && o.every((t, i) => t === r[i])) };
+    case 'match': return { ok: q.pairs.every((p, i) => r[i] != null && choiceText(q.pairs[r[i]][1]) === choiceText(p[1])) };
+    case 'kana': return { ok: [q.answer, ...(q.accept || [])].some(a => sameKana(a, r, q.strictCase)) };
+    case 'kanji-write': return { ok: r.length === [...q.kanji].length && r.every(kanjiOk) };
+    case 'free': return { ok: null };
+  }
+  throw new Error('知らない type: ' + q.type);
+}
+/** 正解を文で見せる時の文字（文の書き方の記号入り） */
+function answerText(q) {
+  switch (q.type) {
+    case 'number': { const u = asList(q.unit ?? ''); return asList(q.answer).map((a, i) => (/\//.test(a) ? `{${a}}` : a) + (u[i] || '')).join(' '); }
+    case 'choice': case 'listen': return choiceText(q.choices[q.answer]);
+    case 'multi': return q.answer.map(i => choiceText(q.choices[i])).join('、');
+    case 'order': return q.items.join(/^[\x20-\x7e]+$/.test(q.items.join('')) ? ' ' : ' → ');
+    case 'match': return q.pairs.map(p => `${choiceText(p[0])} — ${choiceText(p[1])}`).join('\n');
+    case 'kana': return q.answer;
+    case 'kanji-write': return q.kanji;
+    case 'free': return q.model;
+  }
+}
+/** 答え直しができる回数。二択などは、まちがえたらすぐ解説へ */
+function maxTries(q) {
+  if (q.type === 'choice' || q.type === 'listen') return Math.min(3, Math.max(1, q.choices.length - 1));
+  if (q.type === 'kanji-write' || q.type === 'free') return 1;
+  return 3;
+}
+
+return { TYPES, asList, choiceText, gradeAnswer, answerText, maxTries };
+})();
+const mjs_core_text_js = (() => {
+// 問題文の書き方（README の「文の書き方」）を HTML にする。
+//   {漢字|かんじ} ふりがな   {漢字|?} わざとふりがなを付けない（読みを問う時）
+//   {3/4} {1と1/6} 分数      {en:apple} 押すと英語を読む     {_} 空らん
+//   **太字**  __線を引く__   改行はそのまま
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fracHtml = (n, d) => `<span class="frac"><span>${esc(n)}</span><span>${esc(d)}</span></span>`;
+/** "3/4" や "1と1/6" を分数の見た目にする。ほかはそのまま */
+function numHtml(s) {
+  const m = /^(?:(\d*)と)?(\d*)\/(\d*)$/.exec(s);
+  return m ? `<span class="mixed">${esc(m[1] || '')}${fracHtml(m[2] || ' ', m[3] || ' ')}</span>` : esc(s);
+}
+function renderText(src) {
+  return esc(src ?? '').replace(/\{([^{}]*)\}/g, (all, t) => {
+    if (t === '_') return '<span class="blank" aria-label="空らん"></span>';
+    if (t.startsWith('en:')) return `<button type="button" class="en" data-say="${t.slice(3)}" lang="en">${t.slice(3)}</button>`;
+    const k = t.indexOf('|');
+    if (k > 0) {
+      const base = t.slice(0, k), yomi = t.slice(k + 1);
+      return yomi === '?' ? `<span class="ask">${base}</span>` : `<ruby>${base}<rt>${yomi}</rt></ruby>`;
+    }
+    return /^(\d+と)?\d+\/\d+$/.test(t) ? numHtml(t) : all;
+  }).replace(/\*\*(.+?)\*\*/gs, '<b>$1</b>').replace(/__(.+?)__/gs, '<u>$1</u>').replace(/\n/g, '<br>');
+}
+/** ふりがなをよみに置きかえた、読み上げ用の文 */
+function speechText(src) {
+  return String(src ?? '').replace(/\{([^{}]*)\}/g, (all, t) => {
+    if (t === '_') return '、なになに、';
+    if (t.startsWith('en:')) return t.slice(3);
+    const k = t.indexOf('|'); if (k > 0) return t.slice(k + 1) === '?' ? t.slice(0, k) : t.slice(k + 1);
+    const m = /^(?:(\d+)と)?(\d+)\/(\d+)$/.exec(t); return m ? `${m[1] ? m[1] + 'と' : ''}${m[3]}ぶんの${m[2]}` : t;
+  }).replace(/\*\*|__/g, '').replace(/＋/g, 'たす').replace(/[−－]/g, 'ひく').replace(/×/g, 'かける').replace(/÷/g, 'わる').replace(/＝/g, 'は');
+}
+/** しるしを外した元の字（くらべる時・一覧に出す時） */
+function plainText(src) {
+  return String(src ?? '').replace(/\{([^{}]*)\}/g, (all, t) => {
+    if (t === '_') return '（　）'; if (t.startsWith('en:')) return t.slice(3);
+    const k = t.indexOf('|'); return k > 0 ? t.slice(0, k) : t;
+  }).replace(/\*\*|__/g, '');
+}
+
+return { esc, fracHtml, numHtml, renderText, speechText, plainText };
+})();
+const mjs_ui_writer_js = (() => {
+// 指で書いて、1画ずつ書き順を見るます。
+const { resample, prepare, judgeStroke, driftOf, directionWord } = mjs_core_strokes_js;
+const { L } = mjs_ui_app_js;
+const { play } = mjs_ui_sound_js;
+/** 書いた1画を小さくして残す（16点、整数） */
+const ink = p => resample(p, 16).map(q => q.map(v => Math.max(-9, Math.min(118, Math.round(v)))).join(' ')).join(' ');
+const NS = 'http://www.w3.org/2000/svg';
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** opts: mode 'trace'（うすいお手本あり）/ 'write'（見ないで書く）, test, onChar(i, 結果), onDone(結果の配列), say(文, 種類) */
+function makeWriter(el, chars, strokes, opts) {
+  let ci = 0, refs = [], cur = 0, drawing = null, busy = false, dead = false, stat, here = 0, offs = []; const results = [];
+  el.innerHTML = `<div class="padwrap"><svg class="pad" viewBox="0 0 109 109" role="img" aria-label="${L('ここに ゆびで かく', 'ここに指で書く')}"><g class="gl"><path d="M54.5 3V106M3 54.5H106"/></g><g class="guide"></g><g class="done"></g><g class="demo"></g><path class="live"/></svg></div><div class="dots" aria-hidden="true"></div>`;
+  const pad = el.querySelector('.pad'), G = c => pad.querySelector('.' + c), dots = el.querySelector('.dots');
+  const mk = (tag, a, p) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); p?.append(e); return e; };
+  const T = (opts.mode === 'write' ? 19 : 15) + L(2, 0);
+  function drawGuide() {
+    G('guide').innerHTML = ''; if (opts.mode === 'write' && !opts.peek) return;
+    refs.forEach((r, i) => mk('path', { d: r.d, class: i === cur ? 'now' : '' }, G('guide')));
+    if (refs[cur]) { const [x, y] = refs[cur].pts[0]; mk('circle', { cx: x, cy: y, r: 3.4, class: 'start' }, G('guide')); }
+  }
+  function drawDots() { dots.innerHTML = refs.map((_, i) => `<span class="${i < cur ? 'd' : i === cur ? 'n' : ''}">${i + 1}</span>`).join(''); }
+  function load() {
+    const ch = chars[ci], ds = strokes[ch]; if (!ds) throw new Error(`「${ch}」の書き順のデータがありません`);
+    refs = prepare(ds); cur = 0; offs = []; stat = { total: refs.length, order: 0, reverse: 0, shape: 0, w: [] }; here = 0; G('done').innerHTML = G('demo').innerHTML = ''; G('live').setAttribute('d', ''); drawGuide(); drawDots(); opts.onChar?.(ci);
+  }
+  function anim(r, dur, n) {
+    const p = mk('path', { d: r.d }, G('demo')), [x, y] = r.pts[0]; const t = mk('text', { x: Math.max(3, x - 7), y: Math.max(8, y - 3) }, G('demo')); t.textContent = n;
+    const len = p.getTotalLength(); p.style.strokeDasharray = len; return p.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: calm() ? 1 : dur, fill: 'forwards', easing: 'ease-in-out' }).finished;
+  }
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  async function demo() {
+    if (busy || cur >= refs.length) return; busy = true; G('demo').innerHTML = ''; G('done').innerHTML = ''; cur = 0; offs = []; stat.w.push(['d', '']); drawDots(); G('guide').innerHTML = '';
+    opts.say?.(L('よく みてね。すうじの じゅんに かくよ。', '数字の順に書くよ。よく見よう。'));
+    for (let i = 0; i < refs.length && !dead; i++) await anim(refs[i], 250 + refs[i].len * 7, i + 1);
+    await wait(700); if (dead) return; G('demo').innerHTML = ''; busy = false; drawGuide(); opts.say?.(L('こんどは じぶんで かいてみよう。', '今度は自分で書いてみよう。'));
+  }
+  const pt = e => { const m = pad.getScreenCTM(); return [(e.clientX - m.e) / m.a, (e.clientY - m.f) / m.d]; };
+  const line = p => 'M' + p.map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L');
+  pad.addEventListener('pointerdown', e => { if (busy || drawing || cur >= refs.length) return; e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch { /* 試験用の合成イベント */ } drawing = { id: e.pointerId, p: [pt(e)] }; });
+  pad.addEventListener('pointermove', e => { if (drawing?.id !== e.pointerId) return; const c = e.getCoalescedEvents?.() || []; for (const v of c.length ? c : [e]) drawing.p.push(pt(v)); G('live').setAttribute('d', line(drawing.p)); });
+  const end = e => { if (drawing?.id !== e.pointerId) return; const p = drawing.p; drawing = null; judge(p); };
+  pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', e => { if (drawing?.id === e.pointerId) { drawing = null; G('live').setAttribute('d', ''); } });
+  for (const t of ['touchstart', 'touchmove']) pad.addEventListener(t, e => e.preventDefault(), { passive: false }); // iOS の画面スクロールを止める
+  async function judge(points) {
+    const live = G('live'), v = judgeStroke(points, refs, cur, T, driftOf(offs));
+    if (v.kind === 'tiny') { live.setAttribute('d', ''); return; }
+    if (stat.w.length < 60) stat.w.push([{ ok: 'o', reverse: 'r', order: 'j', shape: 's' }[v.kind], ink(points)]);
+    if (v.kind === 'ok') {
+      live.setAttribute('d', ''); offs.push(v.off); const p = mk('path', { d: refs[cur].d }, G('done')); if (!calm()) p.animate([{ strokeWidth: 9 }, { strokeWidth: 5.5 }], 180);
+      play('stroke'); cur++; here = 0; drawDots(); drawGuide();
+      if (cur < refs.length) { opts.say?.(L(`いいね！ つぎは ${cur + 1}かくめ。`, `いいね。次は${cur + 1}画目。`), 'ok'); return; }
+      results.push(stat); busy = true; G('guide').innerHTML = '';
+      if (++ci < chars.length) { opts.say?.(L('できた！ つぎの じ。', 'できた。次の字。'), 'ok'); await wait(800); if (dead) return; busy = false; load(); }
+      else opts.onDone(results);
+      return;
+    }
+    busy = true; stat[v.kind]++; here++; const n = cur + 1;
+    const msg = v.kind === 'reverse' ? L(`むきが ぎゃくだよ。${n}かくめは ${kana(directionWord(refs[cur].pts))} かこう。`, `向きが逆だよ。${n}画目は${directionWord(refs[cur].pts)}書こう。`)
+      : v.kind === 'order' ? L(`じゅんばんが ちがうよ。いまのは ${v.other + 1}かくめ。さきに ${n}かくめを かこう。`, `順番がちがうよ。今のは${v.other + 1}画目。先に${n}画目を書こう。`)
+        : L(`かたちが ちがうみたい。${n}かくめを もういちど。`, `形がちがうみたい。${n}画目をもう一度。`);
+    opts.say?.(msg, 'ng'); play('ng'); live.classList.add('bad'); await wait(450); if (dead) return; live.setAttribute('d', ''); live.classList.remove('bad');
+    if (opts.mode === 'trace' || here >= 2 || (v.kind !== 'shape' && !opts.test)) { await anim(refs[cur], 250 + refs[cur].len * 9, n); await wait(500); if (dead) return; G('demo').innerHTML = ''; }
+    busy = false;
+  }
+  load();
+  return { demo, stop() { dead = true; }, char: () => chars[ci] };
+}
+const kana = s => s.replace(/左/g, 'ひだり').replace(/右/g, 'みぎ').replace(/上/g, 'うえ').replace(/下/g, 'した').replace('から', ' から ');
+
+return { makeWriter };
+})();
+const mjs_ui_inputs_js = (() => {
+// type ごとの答える所。どれも { ready(), value(), show(ok), reset() } を返す。
+const { asList, choiceText } = mjs_core_grade_js;
+const { renderText, numHtml, esc } = mjs_core_text_js;
+const { L, low, app, $ } = mjs_ui_app_js;
+const { ICON } = mjs_ui_art_js;
+const { makeWriter } = mjs_ui_writer_js;
+
+const shuffle = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+const mixed = (n, same) => { const base = Array.from({ length: n }, (_, i) => i); if (n < 2) return base; for (let k = 0; k < 20; k++) { const s = shuffle(base); if (!same(s)) return s; } return base.reverse(); };
+const face = c => typeof c === 'string' ? `<span class="tx">${renderText(c)}</span>` : `${c.svg ? `<span class="pic">${c.svg}</span>` : ''}${c.text ? `<span class="tx">${renderText(c.text)}</span>` : ''}`;
+
+function makeInput(q, el, ctx) { return (MAKERS[q.type])(q, el, ctx); }
+const MAKERS = { number, choice, listen: choice, multi, order, match, kana, 'kanji-write': kanji, free };
+
+/** 実物のキーボードでも打てるようにする */
+function keyboard(ctx, fn) { const h = e => { if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('.modal')) return; if (fn(e.key)) e.preventDefault(); }; document.addEventListener('keydown', h); ctx.cleanup(() => document.removeEventListener('keydown', h)); }
+
+function number(q, el, ctx) {
+  const n = asList(q.answer).length, unit = asList(q.unit ?? ''), vals = Array(n).fill(''); let at = 0, lock = false;
+  const fr = asList(q.answer).some(a => /\//.test(a)) || q.keys === 'frac', dot = !low() || asList(q.answer).some(a => /\./.test(a));
+  const keys = ['1', '2', '3', '⌫', '4', '5', '6', '0', '7', '8', '9', dot ? '.' : ''].concat(fr ? ['/', 'と'] : []);
+  el.innerHTML = `<div class="ansrow">${vals.map((_, i) => `<button type="button" class="ansbox" data-b="${i}" aria-label="${L('こたえ', '答え')}${n > 1 ? i + 1 : ''}"></button><span class="unit">${renderText(unit[i] || '')}</span>`).join('')}</div>
+    <div class="keys${fr ? ' fr' : ''}">${keys.map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? L('けす', '消す') : k === '/' ? '分数の線' : k}">${k === '⌫' ? ICON.del : k === '/' ? '<span class="frac"><span>□</span><span>□</span></span>' : k === 'と' ? '<small>帯分数</small>□と' : k}</button>` : '<span></span>').join('')}</div>`;
+  const draw = () => { el.querySelectorAll('.ansbox').forEach((b, i) => { b.innerHTML = vals[i] ? numHtml(vals[i]) : ''; b.classList.toggle('on', !lock && i === at); }); ctx.change(); };
+  const press = k => {
+    if (lock) return false; let v = vals[at];
+    if (k === '⌫' || k === 'Backspace') v = v.slice(0, -1);
+    else if (/^\d$/.test(k)) { if (v.replace(/\D/g, '').length >= 8) return true; v = (v === '0' ? '' : v) + k; }
+    else if (k === '.' && dot) { if (/[./と]/.test(v)) return true; v = (v || '0') + '.'; }
+    else if (k === '/' && fr) { if (!/\d$/.test(v) || /[./]/.test(v)) return true; v += '/'; }
+    else if (k === 'と' && fr) { if (!/^\d+$/.test(v)) return true; v += 'と'; }
+    else if (k === 'Tab' && n > 1) at = (at + 1) % n; else if (k === 'Enter') { ctx.submit(); return true; } else return false;
+    if (k !== 'Tab') vals[at] = v; draw(); return true;
+  };
+  el.onclick = e => { const b = e.target.closest('[data-b]'), k = e.target.closest('[data-k]'); if (lock) return; if (b) { at = +b.dataset.b; draw(); } if (k) press(k.dataset.k); };
+  keyboard(ctx, press); draw();
+  const okNum = v => /\d$/.test(v);
+  return { ready: () => vals.every(okNum), value: () => vals, show(ok) { lock = true; draw(); el.classList.add('locked', ok ? 'is-ok' : 'is-ng'); }, reset() { vals.fill(''); at = 0; draw(); },
+    next() { const i = vals.findIndex(v => !okNum(v)); if (i >= 0 && okNum(vals[at])) { at = i; draw(); return true; } return false; } };
+}
+function choice(q, el, ctx, many = false) {
+  let picked = [], lock = false; const out = new Set(), ids = q.choices.map((_, i) => i), ord = q.shuffle === false ? ids : shuffle(ids);
+  const short = q.choices.every(c => c.svg || choiceText(c).replace(/\{([^|}]*)\|[^}]*\}/g, '$1').length <= 9);
+  el.innerHTML = `<div class="choices${short ? ' two' : ''}" role="group">${ord.map((i, k) => `<button type="button" data-i="${i}" aria-pressed="false" class="choice"><span class="mark">${many ? '' : ['ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク'][k]}</span>${face(q.choices[i])}</button>`).join('')}</div>`;
+  const draw = () => { el.querySelectorAll('.choice').forEach(b => { const i = +b.dataset.i; b.setAttribute('aria-pressed', picked.includes(i)); b.disabled = lock || out.has(i); }); ctx.change(); };
+  const tap = i => { if (lock || out.has(i)) return; picked = many ? (picked.includes(i) ? picked.filter(x => x !== i) : [...picked, i]) : [i]; draw(); };
+  el.onclick = e => { const b = e.target.closest('.choice'); if (b && !b.disabled) tap(+b.dataset.i); };
+  keyboard(ctx, k => { if (k === 'Enter') { if (/BUTTON/.test(document.activeElement?.tagName)) return false; ctx.submit(); return true; } const i = Number(k) - 1; if (ord[i] == null) return false; tap(ord[i]); return true; });
+  const right = i => many ? q.answer.includes(i) : i === q.answer;
+  return { ready: () => picked.length > 0, value: () => many ? picked : picked[0], reset() { if (!many) picked.forEach(i => out.add(i)); picked = []; draw(); },
+    show(ok, reveal = true) { lock = true; draw(); if (reveal) el.querySelectorAll('.choice').forEach(b => { const i = +b.dataset.i; if (right(i)) b.classList.add('right'); else if (picked.includes(i)) b.classList.add('wrong'); }); } };
+}
+function multi(q, el, ctx) { return choice(q, el, ctx, true); }
+function order(q, el, ctx) {
+  const ok = o => [q.items, ...(q.accept || [])].some(a => a.every((t, i) => t === q.items[o[i]])), src = mixed(q.items.length, ok); let put = [], lock = false;
+  const en = q.items.every(t => /^[\x20-\x7e’]+$/.test(t));
+  el.innerHTML = `<div class="slots${en ? ' line' : ''}" aria-label="${L('ならべた じゅんばん', 'ならべた順番')}"></div><div class="chips"></div><p class="small">${L('じゅんばんに おしてね。もういちど おすと もどるよ。', '順番に押そう。もう一度押すともどるよ。')}</p>`;
+  const draw = () => {
+    $(el, '.slots').innerHTML = q.items.map((_, i) => put[i] != null ? `<button type="button" class="chip" data-p="${i}">${en ? '' : `<em>${i + 1}</em>`}${renderText(q.items[put[i]])}</button>` : `<span class="slot">${en ? '' : `<em>${i + 1}</em>`}</span>`).join('');
+    $(el, '.chips').innerHTML = src.map(i => `<button type="button" class="chip" data-s="${i}"${put.includes(i) || lock ? ' disabled' : ''}>${renderText(q.items[i])}</button>`).join(''); ctx.change();
+  };
+  el.onclick = e => { if (lock) return; const p = e.target.closest('[data-p]'), s = e.target.closest('[data-s]'); if (p) put.splice(+p.dataset.p, 1); else if (s && !s.disabled) put.push(+s.dataset.s); else return; draw(); };
+  keyboard(ctx, k => k === 'Enter' && !/BUTTON/.test(document.activeElement?.tagName) ? (ctx.submit(), true) : false); draw();
+  return { ready: () => put.length === q.items.length, value: () => put.map(i => q.items[i]), reset() { put = []; draw(); }, show(good) { lock = true; draw(); el.classList.add('locked', good ? 'is-ok' : 'is-ng'); } };
+}
+function match(q, el, ctx) {
+  const n = q.pairs.length, rs = mixed(n, s => s.every((x, i) => x === i)), link = Array(n).fill(null); let sel = null, lock = false;
+  const btn = (side, i) => `<button type="button" class="mt" data-side="${side}" data-i="${i}">${face(q.pairs[i][side === 'l' ? 0 : 1])}</button>`;
+  el.innerHTML = `<div class="match"><svg class="lines" aria-hidden="true"></svg><div class="col">${q.pairs.map((_, i) => btn('l', i)).join('')}</div><div class="col">${rs.map(i => btn('r', i)).join('')}</div></div><p class="small">${L('ひだりを おして、つぎに みぎを おすと せんで つながるよ。', '左を押して、次に右を押すと線でつながるよ。')}</p>`;
+  const box = $(el, '.match'), at = (s, i) => box.querySelector(`[data-side=${s}][data-i="${i}"]`);
+  const lines = () => { const r = box.getBoundingClientRect(); $(el, '.lines').innerHTML = link.map((j, i) => { if (j == null) return ''; const a = at('l', i).getBoundingClientRect(), b = at('r', j).getBoundingClientRect(); return `<path class="${lock ? (choiceText(q.pairs[j][1]) === choiceText(q.pairs[i][1]) ? 'ok' : 'ng') : ''}" d="M${a.right - r.left} ${a.top + a.height / 2 - r.top}L${b.left - r.left} ${b.top + b.height / 2 - r.top}"/>`; }).join(''); };
+  const draw = () => { box.querySelectorAll('.mt').forEach(b => { const i = +b.dataset.i, s = b.dataset.side; b.classList.toggle('on', sel?.s === s && sel.i === i); b.classList.toggle('linked', s === 'l' ? link[i] != null : link.includes(i)); b.disabled = lock; }); lines(); ctx.change(); };
+  el.onclick = e => {
+    const b = e.target.closest('.mt'); if (!b || lock) return; const s = b.dataset.side, i = +b.dataset.i;
+    if (sel && sel.s !== s) { const l = s === 'l' ? i : sel.i, r = s === 'r' ? i : sel.i; for (let k = 0; k < n; k++) if (link[k] === r) link[k] = null; link[l] = r; sel = null; }
+    else if (sel?.i === i) sel = null; else { sel = { s, i }; if (s === 'l') link[i] = null; else for (let k = 0; k < n; k++) if (link[k] === i) link[k] = null; }
+    draw();
+  };
+  const ro = new ResizeObserver(lines); ro.observe(box); ctx.cleanup(() => ro.disconnect()); draw();
+  return { ready: () => link.every(x => x != null), value: () => link, reset() { link.fill(null); sel = null; draw(); }, show() { lock = true; sel = null; draw(); } };
+}
+const HIRA = [...'あかさたなはまやらわ'], ROW = { あ: 'あいうえお', か: 'かきくけこ', さ: 'さしすせそ', た: 'たちつてと', な: 'なにぬねの', は: 'はひふへほ', ま: 'まみむめも', や: 'や　ゆ　よ', ら: 'らりるれろ', わ: 'わ　を　ん' };
+const MOD = ['かが', 'きぎ', 'くぐ', 'けげ', 'こご', 'さざ', 'しじ', 'すず', 'せぜ', 'そぞ', 'ただ', 'ちぢ', 'つづっ', 'てで', 'とど', 'はばぱ', 'ひびぴ', 'ふぶぷ', 'へべぺ', 'ほぼぽ', 'やゃ', 'ゆゅ', 'よょ', 'あぁ', 'いぃ', 'うぅ', 'えぇ', 'おぉ'];
+const toKata = s => s.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60)), toHira = s => s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+function kana(q, el, ctx) {
+  const all = [q.answer, ...(q.accept || [])].join(''), latin = /[A-Za-z]/.test(all), kata = /[ァ-ヶ]/.test(all), hira = /[ぁ-ゖ]/.test(all), bar = /ー/.test(all) || kata;
+  let v = '', lock = false, K = kata && !hira, row = 'あ', up = false; const k = s => K ? toKata(s) : s;
+  el.innerHTML = `<div class="ansrow"><span class="ansbox on wide" aria-live="polite"></span><span class="unit">${renderText(q.unit || '')}</span></div><div class="board ${latin ? 'abc' : 'kana'}"></div>`;
+  const key = (c, label, cls = '') => c === '　' ? '<span></span>' : `<button type="button" data-c="${esc(c)}" class="${cls}">${label ?? esc(c)}</button>`;
+  const draw = () => {
+    $(el, '.ansbox').textContent = v;
+    $(el, '.board').innerHTML = latin ? [...'abcdefghijklmnopqrstuvwxyz'].map(c => key(up ? c.toUpperCase() : c)).join('') + key('shift', 'A/a', 'fn') + key("'") + key(' ', '␣', 'fn') + key('⌫', ICON.del, 'fn')
+      : `<div class="big">${HIRA.map(r => `<div>${[...ROW[r]].map(c => key(k(c))).join('')}</div>`).join('')}</div><div class="rows">${HIRA.map(r => `<button type="button" data-row="${r}" class="${r === row ? 'on' : ''}">${k(r)}</button>`).join('')}</div><div class="five">${[...ROW[row]].map(c => key(k(c))).join('')}</div>
+        <div class="fns">${key('゛', '゛゜小', 'fn')}${bar ? key('ー') : ''}${kata && hira ? key('kata', K ? 'あ' : 'ア', 'fn') : ''}${key('⌫', ICON.del, 'fn')}</div>`;
+    ctx.change();
+  };
+  const press = c => {
+    if (c === '⌫') v = v.slice(0, -1); else if (c === 'shift') up = !up; else if (c === 'kata') K = !K;
+    else if (c === '゛') { const last = v.slice(-1), h = toHira(last), m = MOD.find(m => m.includes(h)); if (last && m) { const x = m[(m.indexOf(h) + 1) % m.length]; v = v.slice(0, -1) + (last !== h ? toKata(x) : x); } }
+    else if (v.length < 24) { v += c; up = false; } draw();
+  };
+  el.onclick = e => { if (lock) return; const r = e.target.closest('[data-row]'), c = e.target.closest('[data-c]'); if (r) { row = r.dataset.row; draw(); } else if (c) press(c.dataset.c); };
+  keyboard(ctx, x => { if (lock) return false; if (x === 'Enter' && !/BUTTON/.test(document.activeElement?.tagName)) { ctx.submit(); return true; } if (x === 'Backspace') { press('⌫'); return true; } if (latin && /^[A-Za-z' ]$/.test(x)) { press(x); return true; } return false; });
+  draw();
+  return { ready: () => v.trim().length > 0, value: () => v, reset() { v = ''; draw(); }, show(ok) { lock = true; el.classList.add('locked', ok ? 'is-ok' : 'is-ng'); } };
+}
+function kanji(q, el, ctx) {
+  const mode = q.mode || ((q.level || 1) === 1 && !q.test ? 'trace' : 'write'); let res = null;
+  el.innerHTML = `<div class="wr"></div><div class="msg"><span></span></div>`;
+  const say = (t, k = '') => { const m = $(el, '.msg'); m.className = 'msg ' + k; m.firstElementChild.textContent = t; };
+  const w = makeWriter($(el, '.wr'), [...q.kanji], app.strokes, { mode, test: q.test, say, onDone(r) { res = r; ctx.change(); ctx.submit(); } });
+  say(mode === 'trace' ? L('あかい まるから かきはじめよう。', '赤い丸から書き始めよう。') : L('おてほんを みないで かいてみよう。', 'お手本を見ないで書いてみよう。')); ctx.cleanup(() => w.stop());
+  return { auto: true, demo: () => { if (!res) { ctx.assisted(mode === 'write'); w.demo(); } }, ready: () => !!res, value: () => res, show() {}, reset() {} };
+}
+function free(q, el, ctx) {
+  el.innerHTML = `<textarea rows="5" maxlength="600" aria-label="${L('こたえ', '答え')}" placeholder="${L('ここに かいてね', 'ここに書こう')}"></textarea><p class="small cnt"></p>`; const t = $(el, 'textarea');
+  t.oninput = () => { $(el, '.cnt').textContent = `${t.value.trim().length}${L('もじ', '字')}`; ctx.change(); };
+  return { ready: () => t.value.trim().length >= (q.min || 2), value: () => t.value.trim(), reset() {}, show() { t.readOnly = true; } };
+}
+
+return { makeInput };
+})();
+const mjs_core_plan_js = (() => {
+// 何を出すか：今の単元、きょうの学習、次の1問。
+const { dayKey, monthPos, gradeOf, daysBetween } = mjs_core_dates_js;
+const { dueKeys, peekUnit, isFinished, readyForTest } = mjs_core_progress_js;
+const { subjectsFor } = mjs_core_content_js;
+
+const nowAbs = (kid, today) => (gradeOf(kid, today) - 1) * 12 + monthPos(Number(today.slice(5, 7)));
+
+/** 親の「今ここ」。学校とのずれ（月の数）として残すので、毎月直さなくてよい */
+function nowSetting(kid, unit, today) {
+  if (!unit) return null;
+  const base = nowAbs(kid, today), at = unit.abs.includes(base) ? base : unit.abs.reduce((a, b) => Math.abs(b - base) < Math.abs(a - base) ? b : a);
+  return { unitId: unit.unitId, shift: at - base, d: today };
+}
+function targetAbs(kid, subject, today) {
+  return nowAbs(kid, today) + (kid.settings.ahead[subject] || 0) + (kid.settings.now[subject]?.shift || 0);
+}
+/** 学校の今の月に合う単元から始め、終わったら次へ。1か月より先へは行かず、残っている前の単元にもどる */
+function currentUnit(kid, content, subject, today) {
+  const list = content.units.filter(u => u.ready && u.subject === subject); if (!list.length) return null;
+  const t = targetAbs(kid, subject, today), lo = u => Math.min(...u.abs), hi = u => Math.max(...u.abs), done = u => isFinished(kid, content.unit(u.unitId));
+  let start = -1; const pin = kid.settings.now[subject];
+  if (pin && daysBetween(pin.d, today) < 45 && !kid.settings.ahead[subject]) start = list.findIndex(u => u.unitId === pin.unitId);
+  if (start < 0) start = list.findIndex(u => u.abs.includes(t));
+  if (start < 0) {
+    const next = list.findIndex(u => lo(u) > t), prev = list.findLastIndex(u => hi(u) < t);
+    start = next < 0 ? prev : prev < 0 ? next : lo(list[next]) - t <= t - hi(list[prev]) ? next : prev;
+  }
+  const near = list.slice(start).find(u => !done(u) && lo(u) <= Math.max(t, lo(list[start])) + 1);
+  const pick = near || list.slice(0, start).findLast(u => !done(u)) || list.slice(start).find(u => !done(u));
+  if (pick) return content.unit(pick.unitId);
+  return content.unit([...list].sort((a, b) => acc(kid, a) - acc(kid, b))[0].unitId); // 全部終わったら苦手なものをもう一度
+}
+const acc = (kid, u) => { const s = peekUnit(kid, u.unitId); return s.n ? s.ok / s.n : 0; };
+
+/** 学年ごとの量。小5・小6は約15〜20分、小1・小2は約10分 */
+const sizeFor = grade => grade <= 2 ? { review: 4, subjects: 2, unit: 4, calc: 3, kanji: 1 } : { review: 6, subjects: 2, unit: 6, calc: 4, kanji: 2 };
+const WEIGHT = { kokugo: 3, sansu: 3, rika: 2, shakai: 2, eigo: 2 };
+
+function buildDaily(kid, content, now = new Date()) {
+  const today = dayKey(now), grade = gradeOf(kid, today), size = sizeFor(grade), steps = [];
+  const due = dueKeys(kid, today).filter(k => content.question(k)).slice(0, size.review);
+  if (due.length) steps.push({ kind: 'review', keys: due, count: due.length });
+  // しばらくやっていない教科から（国語と算数は出やすくする）
+  const subs = subjectsFor(grade).map((s, i) => {
+    const unit = currentUnit(kid, content, s, today);
+    const last = content.units.filter(u => u.subject === s).map(u => peekUnit(kid, u.unitId).main).filter(Boolean).sort().at(-1);
+    return { s, i, unit, w: (last ? Math.min(14, daysBetween(last, today)) : 14) * WEIGHT[s] };
+  }).filter(x => x.unit).sort((a, b) => b.w - a.w || a.i - b.i).slice(0, size.subjects);
+  for (const { unit } of subs) {
+    const u = peekUnit(kid, unit.unitId);
+    if (!u.lesson && unit.lesson.length) steps.push({ kind: 'lesson', unitId: unit.unitId, count: 1 });
+    if (readyForTest(kid, unit, today)) steps.push({ kind: 'test', unitId: unit.unitId, count: unit.tests.length });
+    else if (unit.practice.length) steps.push({ kind: 'unit', unitId: unit.unitId, count: Math.min(size.unit, unit.practice.reduce((n, q) => n + (q.generator ? 5 : 1), 0)) });
+  }
+  const learnt = content.units.filter(u => u.ready && u.grade <= grade && Math.min(...u.abs) <= Math.max(targetAbs(kid, u.subject, today), ...subs.filter(x => x.s === u.subject).map(x => Math.min(...x.unit.abs))))
+    .map(u => content.unit(u.unitId));
+  for (const x of subs) if (!learnt.includes(x.unit)) learnt.push(x.unit);
+  const gens = learnt.flatMap(u => u.practice.filter(q => q.generator)).sort((a, b) => genCount(kid, a) - genCount(kid, b));
+  if (gens.length) {
+    const base = 100000 + daysBetween('2026-01-01', today) * 10; // 単元の練習の種（1から順）とぶつからない番号
+    const keys = Array.from({ length: size.calc }, (_, i) => `${gens[i % gens.length].id}#${base + i}`);
+    steps.push({ kind: 'calc', keys, count: keys.length });
+  }
+  const kan = learnt.flatMap(u => u.practice.filter(q => q.type === 'kanji-write')).filter(q => !due.includes(q.key))
+    .sort((a, b) => (kid.q[a.key]?.last || '') < (kid.q[b.key]?.last || '') ? -1 : (kid.q[a.key]?.last || '') > (kid.q[b.key]?.last || '') ? 1 : 0).slice(0, size.kanji);
+  if (kan.length) steps.push({ kind: 'kanji', keys: kan.map(q => q.key), count: kan.length });
+  return { date: today, i: 0, steps: steps.map(s => ({ ...s, done: 0, asked: [], res: [] })) };
+}
+const genCount = (kid, q) => kid.gen?.[q.id] || 0;
+/** 計算練習の次の種。毎回ちがう数になる */
+function nextSeed(kid, q) { return genCount(kid, q) + 1; }
+
+/** 単元の練習で次に出す1問。今の難しさ・まだの問題を先に、同じ文章の問題は続けて出す */
+function pickNext(kid, unit, asked, lastQ = null) {
+  const lv = peekUnit(kid, unit.unitId).level, used = new Set(asked.map(k => k.split('#')[0])), today = dayKey();
+  const cand = unit.practice.map((q, i) => {
+    const r = kid.q[q.key], timesHere = asked.filter(k => k.split('#')[0] === q.id).length;
+    let c = Math.abs((q.level || 1) - lv) * 100 + (q.level > lv ? 20 : 0) + i / 1000;
+    if (q.generator) c += genCount(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += 50 + (r.last === today ? 60 : 0) + (r.ok ? 20 : 0);
+    if (r?.due) c += 200;                                   // 直しの日に出るものは、今日は後回し
+    if (used.has(q.id)) c += q.generator ? timesHere * 30 : 1e6;
+    if (lastQ?.passageId && q.passageId === lastQ.passageId && !r) c -= 260;
+    return { q, c };
+  }).sort((a, b) => a.c - b.c)[0];
+  if (!cand || cand.c >= 5e5) return null;
+  return cand.q.generator ? `${cand.q.id}#${nextSeed(kid, cand.q)}` : cand.q.key;
+}
+const SEC = { number: 45, choice: 30, multi: 40, order: 40, match: 45, kana: 35, 'kanji-write': 40, listen: 25, free: 150 };
+function estimateMinutes(plan, grade) {
+  const s = plan.steps.reduce((t, x) => t + (x.kind === 'lesson' ? 120 : x.count * (x.kind === 'kanji' ? SEC['kanji-write'] : x.kind === 'calc' ? 30 : 45)), 0);
+  return Math.max(3, Math.round(s * (grade <= 2 ? .9 : 1) / 60));
+}
+
+return { nowSetting, targetAbs, currentUnit, sizeFor, buildDaily, nextSeed, pickNext, estimateMinutes };
+})();
+const mjs_ui_play_js = (() => {
+// 学習を進める画面。きょうの学習も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
+const { app, save, emit, view, go, L, low, $, acts, modal, loadStrokes, today } = mjs_ui_app_js;
+const { mascot, ICON, coin } = mjs_ui_art_js;
+const { play, speak, hasVoice, canSpeak } = mjs_ui_sound_js;
+const { makeInput } = mjs_ui_inputs_js;
+const { renderText, speechText, plainText } = mjs_core_text_js;
+const { gradeAnswer, answerText, maxTries, choiceText } = mjs_core_grade_js;
+const { TEST_PASS } = mjs_core_progress_js;
+const { pickNext } = mjs_core_plan_js;
+const { SUBJECTS } = mjs_core_content_js;
+
+const freePlan = (...steps) => ({ free: true, date: today(), i: 0, steps: steps.map(s => ({ done: 0, asked: [], res: [], ...s })) });
+function stepName(s) {
+  const u = s.unitId && app.content.unit(s.unitId);
+  return { review: L('まちがいなおし', 'まちがい直し'), lesson: u?.title, unit: u?.title, test: L('まとめテスト', 'まとめテスト'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かきじゅん れんしゅう', '書き順練習') }[s.kind];
+}
+function stepColor(s) { const u = s.unitId && app.content.unit(s.unitId); return u ? SUBJECTS[u.subject] : s.kind === 'review' ? { c: '#c2410c', soft: '#ffe9d9', i: ICON.redo } : s.kind === 'calc' ? { ...SUBJECTS.sansu, i: ICON.calc } : { ...SUBJECTS.kokugo, i: ICON.pen }; }
+const stepIntro = s => ({ review: L('まえに まちがえた もんだいだよ。こんどは できるかな？', '前にまちがえた問題です。今度はできるかな？'), lesson: L('まず せつめいを よもう。', 'まず説明を読もう。'), unit: L(`もんだいを ${s.count}もん とくよ。`, `問題を${s.count}問とくよ。`), test: L(`${s.count}もん。ヒントは ないよ。さいごに こたえあわせ。`, `全部で${s.count}問。ヒントはなし。答え合わせは最後に。`), calc: L(`けいさんを ${s.count}もん。`, `計算を${s.count}問。`), kanji: L('ゆびで ていねいに かこう。', '指でていねいに書こう。') }[s.kind]);
+
+view('play', async (el, { plan, back }) => {
+  const kid = app.kid, sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), began = Date.now(), daily = !plan.free; await loadStrokes(); let ended = false;
+  const end = done => { if (ended) return; ended = true; emit(kid, 'end', { sid, daily, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
+  emit(kid, 'start', { sid, daily, steps: plan.steps.map(s => ({ kind: s.kind, unitId: s.unitId, count: s.count })) });
+  const start = { coins: kid.coins, n: 0, ok: 0, ups: 0 }; let lastQ = null, cleanups = [], shown = 0, gone = false;
+  const clean = () => { cleanups.forEach(f => f()); cleanups = []; };
+  const sec = max => Math.min(max, (Date.now() - shown) / 1000);
+  el.innerHTML = `<header class="ptop"><button class="round" data-act="quit" aria-label="${L('やめる', 'やめる')}">${ICON.close}</button><div class="pbar" role="progressbar" aria-label="${L('すすみぐあい', '進み具合')}"><i></i></div><span class="purse">${coin}<b></b></span></header><main class="stage"></main>`;
+  const stage = $(el, '.stage');
+  const bar = () => { const w = plan.steps.reduce((t, s) => t + s.count, 0), d = plan.steps.reduce((t, s, i) => t + (i < plan.i ? s.count : i === plan.i ? Math.min(s.done, s.count) : 0), 0); $(el, '.pbar i').style.width = `${w ? d / w * 100 : 0}%`; $(el, '.purse b').textContent = kid.coins; };
+  const onExit = back || (() => go('home'));
+  acts(el, { quit: async () => { if (await modal(`${mascot('think', kid.color)}<h2>${L('ここで やめる？', 'ここでやめる？')}</h2><p>${plan.free ? L('といた ところまで のこるよ。', '解いたところまで残ります。') : L('つづきから また できるよ。', '続きからまたできます。')}</p>`, [{ t: L('つづける', '続ける'), v: false, cls: 'main' }, { t: L('やめる', 'やめる'), v: true }])) onExit(); } });
+
+  const step = () => plan.steps[plan.i];
+  function intro() {
+    clean(); bar(); const s = step(); if (!s) return finish();
+    if (s.done > 0) return next();
+    const c = stepColor(s), u = s.unitId && app.content.unit(s.unitId);
+    stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${c.i}</span>${u ? `<p class="kicker">${L(SUBJECTS[u.subject].g, SUBJECTS[u.subject].n)}</p>` : ''}<h1>${renderText(stepName(s))}</h1><p>${stepIntro(s)}</p>${mascot(s.kind === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${s.kind === 'lesson' ? L('せつめいを よむ', '説明を読む') : L('はじめる', '始める')}</button></div>`;
+    $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
+  }
+  function endStep() {
+    const s = step(); if (s.kind === 'unit' || s.kind === 'test') emit(kid, 'step', { sid, unitId: s.unitId });
+    if (s.kind === 'test') { const scored = s.res.filter(r => r !== 'free' && r !== 'skip'), score = scored.filter(r => r === 'ok').length; emit(kid, 'test', { sid, unitId: s.unitId, score, total: scored.length }); return testResult(s, score, scored.length); }
+    s.done = s.count; plan.i++; save(); intro();
+  }
+  function next() {
+    clean(); bar(); const s = step(); if (!s) return finish();
+    if (s.kind === 'lesson') return lesson(s);
+    if (s.asked.length >= s.count) return endStep();
+    let key = s.keys ? s.keys[s.asked.length] : s.kind === 'test' ? app.content.unit(s.unitId).tests[s.asked.length]?.key : pickNext(kid, app.content.unit(s.unitId), s.asked, lastQ);
+    if (!key) { s.count = s.asked.length; return endStep(); }
+    const q = app.content.question(key);
+    if (!q) { s.asked.push(key); s.res.push('skip'); s.done++; return next(); }
+    lastQ = q; ask(q, s);
+  }
+  function done(q, s, result, extra = {}) {
+    s.asked.push(q.key); s.res.push(extra.free ? 'free' : result); (s.said ||= []).push(extra.said || ''); s.done = s.asked.length; start.n++;
+    const c = q.type === 'choice' || q.type === 'listen' ? q.choices.map(choiceText) : q.type === 'multi' ? q.choices.map(choiceText) : undefined;
+    const out = emit(kid, 'answer', { sid, ctx: s.kind, seed: q.key.includes('#') && s.kind === 'unit' ? 1 : undefined, key: q.key, ver: q.ver, unitId: q.unitId, subject: q.subject, grade: q.grade, level: q.level || 1, qtype: q.type,
+      q: { prompt: q.prompt, choices: c, speech: q.speech, answer: answerText(q), explain: q.explain, points: q.points, passage: q.passageId, svg: q.svg || q.choices?.some(c => c.svg) ? 1 : undefined },
+      said: extra.said, pick: extra.pick, ink: extra.ink, wrong: extra.wrong?.length ? extra.wrong : undefined, hints: extra.hints || 0, demo: extra.demo || undefined, result: extra.free ? 'free' : result, sec: Math.round(sec(q.type === 'free' ? 600 : 150)), nth: (kid.q[q.key]?.n || 0) + 1 });
+    if (result === 'ok') start.ok++; if (out.up) start.ups++; bar(); return out;
+  }
+
+  function lesson(s) {
+    const u = app.content.unit(s.unitId); let i = s.card || 0, spent = 0;
+    const leave = () => { if (gone && spent + sec(60) >= 3) emit(kid, 'lesson', { sid, unitId: s.unitId, sec: Math.round(spent + sec(60)), cards: i + 1, done: false }); };
+    const show = () => {
+      clean(); cleanups.push(leave); shown = Date.now(); const c = u.lesson[i], last = i === u.lesson.length - 1;
+      stage.innerHTML = `<article class="lesson"><p class="kicker">${renderText(u.title)}　${i + 1} / ${u.lesson.length}</p><h1>${renderText(c.title)}</h1>${c.svg ? `<div class="fig">${c.svg}</div>` : ''}<div class="body">${renderText(c.body)}</div></article><div class="foot"><button class="btn" data-p ${i ? '' : 'disabled'}>${L('まえへ', '前へ')}</button>${readBtn()}<button class="btn main" data-n>${last ? L('わかった！', 'わかった！') : L('つぎへ', '次へ')}</button></div>`;
+      reader(`${speechText(c.title)}。${speechText(c.body)}`);
+      const count = () => { spent += sec(60); };
+      $(stage, '[data-p]').onclick = () => { count(); i--; show(); };
+      $(stage, '[data-n]').onclick = () => { count(); if (!last) { i++; s.card = i; save(); return show(); } emit(kid, 'lesson', { sid, unitId: s.unitId, sec: Math.round(spent), cards: u.lesson.length, done: true }); s.card = 0; s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
+    }; show();
+  }
+  const readBtn = () => low() && canSpeak() ? `<button class="round read" data-read aria-label="よみあげる">${ICON.sound}</button>` : '';
+  const reader = t => { const b = $(stage, '[data-read]'); if (b) b.onclick = () => speak(t, 'ja-JP', .95); };
+
+  function ask(q, s) {
+    clean(); shown = Date.now(); app.current = q; const test = s.kind === 'test'; let tries = 0, hints = 0, assisted = false, over = false, input; const wrong = [];
+    const trace = v => ({ said: q.type === 'kanji-write' ? '' : said(q, v), pick: ['choice', 'listen', 'multi'].includes(q.type) ? v : undefined, ink: q.type === 'kanji-write' ? v.map(x => x.w) : undefined, wrong, hints, demo: assisted });
+    const c = SUBJECTS[q.subject], memo = q.subject === 'sansu' && q.type === 'number', max = maxTries(q);
+    stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${s.kind === 'review' ? L('まちがいなおし', 'まちがい直し') : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span>${readBtn()}</div>
+      ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2><div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
+      <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig">${q.svg}</div>` : ''}
+      ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('きく', '聞く')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="small novoice" hidden></p>` : ''}
+      <div class="hints" aria-live="polite"></div>${memo ? `<details class="memo"><summary>${ICON.pen}${L('けいさんメモ', '計算メモ')}</summary><canvas></canvas><button type="button" class="btn" data-wipe>${L('ぜんぶ けす', '全部消す')}</button></details>` : ''}</section>
+      <section class="ans"><div class="input"></div></section></div>
+      <div class="foot">${test ? '' : `<button class="btn" data-hint>${q.type === 'kanji-write' ? `${ICON.play}${L('おてほん', 'お手本')}` : `${ICON.bulb}${L('ヒント', 'ヒント')}`}</button>`}${q.type === 'kanji-write' ? '' : `<button class="btn main" data-ok disabled>${q.type === 'free' ? L('だす', '出す') : L('こたえる', '答える')}</button>`}</div>`;
+    const okB = $(stage, '[data-ok]'), hintB = $(stage, '[data-hint]'), hintBox = $(stage, '.hints');
+    const syncHint = () => { if (hintB && q.type !== 'kanji-write') { hintB.disabled = over || hints >= (q.hints?.length || 0); } };
+    const addHint = () => { if (hints < (q.hints?.length || 0)) { hintBox.insertAdjacentHTML('beforeend', `<div class="hint">${ICON.bulb}<p>${renderText(q.hints[hints++])}</p></div>`); hintBox.lastElementChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } syncHint(); };
+    const submit = () => {
+      if (over || !input) return;
+      if (!input.ready()) { input.next?.(); return; }
+      const v = input.value(), g = gradeAnswer(q, v);
+      if (q.type === 'free') { over = true; input.show(true); return finishQ('ok', v, true); }
+      if (g.note === 'reduce') { hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！', 'おしい！ 大きさは合っているよ。もっと簡単な分数にできるかな？')}</p></div>`); hintBox.lastElementChild.scrollIntoView({ block: 'nearest' }); return; }
+      if (test) { over = true; return finishTestQ(g.ok ? 'ok' : 'ng', v); }
+      if (g.ok) { over = true; input.show(true); return finishQ(tries === 0 && hints === 0 && !assisted ? 'ok' : 'hint', v); }
+      tries++;
+      if (tries < max) { wrong.push(said(q, v)); play('ng'); stage.querySelector('.input').animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 90, iterations: 3 }); if (hints < (q.hints?.length || 0)) addHint(); else hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！ もういちど かんがえてみよう。', 'おしい。もう一度考えてみよう。')}</p></div>`); input.reset(); return; }
+      over = true; input.show(false); finishQ('ng', v);
+    };
+    input = null;
+    const mk = makeInput(q, $(stage, '.input'), { change: () => { if (okB && input) okB.disabled = over || !input.ready(); }, submit, cleanup: f => cleanups.push(f), assisted: v => { assisted ||= v; } }); input = mk;
+    if (okB) { okB.onclick = submit; okB.disabled = !input.ready(); }
+    if (hintB) hintB.onclick = q.type === 'kanji-write' ? () => input.demo() : addHint; syncHint();
+    reader(speechText(q.prompt));
+    if (q.type === 'listen') {
+      const lang = q.lang || 'en-US', note = $(stage, '.novoice'); let used = false;
+      const talk = r => { const ok = speak(q.speech, lang, r); if (!ok || hasVoice(lang) === false) { if (!used) { used = assisted = true; note.hidden = false; note.textContent = `${L('こえが でないので もじで だします：', '声が出ない端末なので文字で出します：')}${q.speech}`; } } };
+      $(stage, '[data-say1]').onclick = () => talk(.9); $(stage, '[data-say2]').onclick = () => talk(.6); setTimeout(() => { if (!gone && !over && lastQ === q && canSpeak()) speak(q.speech, lang, .9); }, 350);
+    }
+    if (memo) memoPad($(stage, '.memo'));
+    scrollTo(0, 0);
+
+    function finishTestQ(result, v) { done(q, s, result, trace(v)); play('stroke'); next(); }
+    function finishQ(result, v, isFree = false) {
+      if (isFree && test) { done(q, s, 'ok', { ...trace(v), free: true }); return next(); }
+      const out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng'; $(stage, '.foot').remove(); play(good ? 'ok' : 'ng');
+      const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
+      const ans = isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
+      const sh = document.createElement('div'); sh.className = `sheet ${isFree || result === 'ok' ? 'ok' : result}`; sh.setAttribute('role', 'status');
+      sh.innerHTML = `<div class="in"><div class="shead">${mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}</div>${out.coin ? `<span class="got">${coin}＋1</span>` : ''}</div><div class="sbody">${q.type === 'listen' ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
+      el.append(sh); stage.style.paddingBottom = sh.offsetHeight + 24 + 'px';
+      const nb = $(sh, '[data-next]'); nb.focus({ preventScroll: true }); nb.onclick = () => { sh.remove(); stage.style.paddingBottom = ''; next(); };
+    }
+  }
+  function testResult(s, score, total) {
+    clean(); const pass = score >= total * TEST_PASS; play(pass ? 'done' : 'ok');
+    stage.innerHTML = `<div class="center">${mascot(pass ? 'cheer' : 'smile', kid.color)}<p class="kicker">${L('まとめテスト', 'まとめテスト')}</p><div class="score"><b>${score}</b> / ${total}</div><p>${pass ? L('ごうかく！ この たんげんは クリア！', '合格！ この単元はクリア！') : L('まちがえた もんだいは あした また でるよ。', 'まちがえた問題は明日また出ます。直してからもう一度受けよう。')}</p></div>
+      <h2>${L('こたえあわせ', '答え合わせ')}</h2><ol class="review">${s.asked.map((k, i) => { const q = app.content.question(k); if (!q) return ''; const r = s.res[i]; return `<li class="${r}"><span class="rm">${r === 'ok' ? '○' : r === 'free' ? '—' : '×'}</span><div><p>${renderText(q.prompt)}</p>${r === 'ng' && s.said?.[i] ? `<p class="small">${L('きみの こたえ', '自分の答え')}：${renderText(s.said?.[i] || '')}</p>` : ''}<p><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>${r === 'ng' ? `<p class="ex">${renderText(q.explain || '')}</p>` : ''}</div></li>`; }).join('')}</ol><div class="foot"><button class="btn main big" data-n>${L('つぎへ', '次へ')}</button></div>`;
+    $(stage, '[data-n]').onclick = () => { s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
+  }
+  function finish() {
+    clean(); bar(); end(true); play('done');
+    const got = kid.coins - start.coins;
+    stage.innerHTML = `<div class="center finish"><div class="confetti" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i style="--x:${(i * 53) % 100};--d:${(i * 37) % 90 / 100}s;--h:${(i * 67) % 360}"></i>`).join('')}</div>${mascot('cheer', kid.color)}<h1>${plan.free ? L('おつかれさま！', 'おつかれさま！') : L('きょうの がくしゅう おわり！', '今日の学習、終わり！')}</h1>
+      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('レベルアップ', 'レベルアップ')}</span></div>` : ''}</div>
+      ${!plan.free ? `<p>${L('もう おしまいで いいよ。もっと やりたい ひとは じゆうに どうぞ。', 'ここで終わってOK。もっとやりたい人は自由にどうぞ。')}</p>` : ''}<button class="btn main big" data-h>${L('もどる', 'もどる')}</button></div>`;
+    $(stage, '[data-h]').onclick = onExit;
+  }
+  el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) speak(b.dataset.say, b.closest('[lang^=ja]') ? 'ja-JP' : 'en-US', .85); });
+  intro();
+  return () => { gone = true; clean(); end(false); };
+});
+/** 正解の見せ方。絵だけの選択肢は絵で出す */
+function answerHtml(q) { const c = q.type === 'choice' || q.type === 'listen' ? q.choices[q.answer] : null; return c?.svg && !c.text ? `<span class="apic">${c.svg}</span>` : renderText(answerText(q)); }
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function said(q, v) {
+  switch (q.type) { case 'number': return v.map(x => /\//.test(x) ? `{${x}}` : x).join('、'); case 'choice': case 'listen': return answerText({ ...q, answer: v }); case 'multi': return answerText({ ...q, answer: [...v].sort() }); case 'order': return v.join(' → '); case 'match': return q.pairs.map((p, i) => `${choiceText(p[0]) || '絵'} — ${v[i] == null ? '' : choiceText(q.pairs[v[i]][1]) || '絵'}`).join('、'); case 'kanji-write': return ''; default: return String(v); }
+}
+function memoPad(d) {
+  const cv = $(d, 'canvas'); let g = null, p = null;
+  const setup = () => { if (!d.open || g) return; const r = cv.getBoundingClientRect(), k = devicePixelRatio || 1; cv.width = r.width * k; cv.height = r.height * k; g = cv.getContext('2d'); g.scale(k, k); g.lineWidth = 2.6; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#1d2b4f'; };
+  d.addEventListener('toggle', setup); const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.onpointerdown = e => { if (!g) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); p = at(e); }; cv.onpointermove = e => { if (!p) return; const n = at(e); g.beginPath(); g.moveTo(...p); g.lineTo(...n); g.stroke(); p = n; }; cv.onpointerup = cv.onpointercancel = () => { p = null; };
+  for (const t of ['touchstart', 'touchmove']) cv.addEventListener(t, e => e.preventDefault(), { passive: false });
+  $(d, '[data-wipe]').onclick = () => g?.clearRect(0, 0, cv.width, cv.height);
+}
+
+return { freePlan, stepName, stepColor };
+})();
+const mjs_ui_home_js = (() => {
+// 子どもの選択、ホーム、教科と単元、漢字の練習。
+const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadStrokes, today, toast } = mjs_ui_app_js;
+const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
+const { SUBJECTS, subjectsFor } = mjs_core_content_js;
+const { renderText, esc } = mjs_core_text_js;
+const { buildDaily, currentUnit, estimateMinutes, sizeFor } = mjs_core_plan_js;
+const { dayState, isFinished, unitProgress, peekUnit } = mjs_core_progress_js;
+const { addDays, gradeOf, parseDay } = mjs_core_dates_js;
+const { freePlan, stepName, stepColor } = mjs_ui_play_js;
+const { PARENTS } = mjs_core_log_js;
+const { makeWriter } = mjs_ui_writer_js;
+
+view('who', el => {
+  el.innerHTML = `<div class="page center"><div class="logo">${mascot('smile', 'sky')}<h1>かしこ<span>イージー</span></h1></div><p class="lead">だれが つかう？</p><div class="whos">${store.state.kids.map(k => `<button class="who" data-act="pick" data-id="${esc(k.id)}" style="--c:${COLORS[k.color][0]};--s:${COLORS[k.color][1]}">${mascot('smile', k.color)}<b>${esc(k.name)}</b><small>小${gradeOf(k, today())}</small></button>`).join('')}</div><button class="btn ghost" data-act="parent">${ICON.people}おうちの人</button>${store.volatile || book.volatile ? '<p class="warn">この開き方では記録が残りません（ためし用）。</p>' : ''}</div>`;
+  acts(el, { pick: async b => { await loadKid(store.state.kids.find(k => k.id === b.dataset.id)); go('home'); }, parent: () => go('pin') });
+});
+
+function top(title, back) { return `<header class="bar"><button class="round" data-act="back" aria-label="もどる">${ICON.back}</button><h1>${title}</h1></header>`; }
+function dailyPlan() {
+  const kid = app.kid, sig = JSON.stringify([kid.settings.ahead, kid.settings.now]), t = kid.today, fresh = t && t.i === 0 && !t.steps[0]?.done && !t.steps[0]?.card; // 親が設定を変えたら、始める前なら組み直す
+  if (t?.date !== today() || (fresh && t.sig !== sig)) { kid.today = { ...buildDaily(kid, app.content), sig }; save(); } return kid.today;
+}
+view('home', el => {
+  const kid = app.kid, plan = dailyPlan(), d = dayState(kid, today()), doneAll = d.done || plan.i >= plan.steps.length, began = plan.i > 0 || plan.steps[0]?.done > 0 || plan.steps[0]?.card > 0;
+  const mon = (parseDay(today()).getDay() + 6) % 7, week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - mon));
+  const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !seen.has(e.id));
+  const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: currentUnit(kid, app.content, s, today()) }));
+  el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span></header>
+  <div class="page homegrid"><section class="today"><div class="thead"><div><h1>${L('きょうの がくしゅう', '今日の学習')}</h1><p>${plan.steps.length === 0 ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : doneAll ? L('ぜんぶ おわったよ。よく がんばったね！', '全部終わったよ。よくがんばったね！') : `${L('だいたい', '約')} ${estimateMinutes({ steps: plan.steps.slice(plan.i) }, app.grade)}${L('ぷん', '分')}`}</p></div>${mascot(doneAll ? 'cheer' : 'smile', kid.color)}</div>
+    ${plan.steps.length ? `<ol class="trail">${plan.steps.map((s, i) => { const c = stepColor(s), st = doneAll || i < plan.i ? 'done' : i === plan.i ? 'now' : ''; return `<li class="${st}" style="--c:${c.c};--s:${c.soft}"><span class="node">${st === 'done' ? ICON.check : s.kind === 'lesson' ? ICON.book : s.kind === 'test' ? ICON.crown : c.i}</span><span class="tl"><b>${renderText(stepName(s))}</b><small>${s.kind === 'lesson' ? L('せつめい', '説明') : `${s.count}${L('もん', '問')}`}</small></span></li>`; }).join('')}<li class="${doneAll ? 'done' : ''} goal"><span class="node">${ICON.flag}</span><span class="tl"><b>${L('ゴール', 'ゴール')}</b></span></li></ol>
+    ${doneAll ? `<button class="btn big" data-act="more">${L('もうすこし やる', 'もう少しやる')}</button>` : `<button class="btn main big go" data-act="start">${began ? L('つづきから', '続きから') : L('はじめる', '始める')}</button>`}` : ''}
+    <ul class="week" aria-label="${L('こんしゅう', '今週')}">${week.map((k, i) => `<li class="${kid.days[k]?.done ? 'st' : kid.days[k]?.n ? 'half' : ''}${i === mon ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${kid.days[k]?.done ? ICON.check : ''}</i></li>`).join('')}</ul></section>
+  <section class="side">${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
+    <h2>${L('じゆうに やる', '自由にやる')}</h2><div class="subs">${subs.map(({ s, m, list, u }) => { const p = list.length ? list.reduce((t, x) => t + unitProgress(kid, app.content.unit(x.unitId)), 0) / list.length : 0; return `<button class="sub" data-act="sub" data-s="${s}" ${list.length ? '' : 'disabled'} style="--c:${m.c};--s:${m.soft}"><span class="sic">${m.i}</span><span class="st"><b>${L(m.g, m.n)}</b><small>${u ? renderText(u.title) : L('じゅんびちゅう', '準備中')}</small><span class="track"><i style="width:${Math.round(p * 100)}%"></i></span></span></button>`; }).join('')}
+    <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div></section></div>`;
+  acts(el, { who: () => go('who'), start: () => go('play', { plan }), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters'),
+    more: () => { const list = subs.filter(x => x.u).sort((a, b) => (peekUnit(kid, a.u.unitId).main || '') < (peekUnit(kid, b.u.unitId).main || '') ? -1 : 1); if (list[0]) go('play', { plan: freePlan({ kind: 'unit', unitId: list[0].u.unitId, count: sizeFor(app.grade).unit }) }); } });
+});
+view('letters', el => {
+  const kid = app.kid, marks = book.log.events(kid.id).filter(e => e.type === 'mark'), list = marks.slice(-20).reverse().map(m => ({ m, a: book.log.get(m.ref) })).filter(x => x.a);
+  el.innerHTML = `${top(L('おうちの ひとから', 'おうちの人から'))}<div class="page narrow">${list.map(({ m, a }) => `<article class="card fr"><p class="small">${renderText(a.q.prompt)}</p><p class="mine">${esc(a.said || '')}</p><p class="mk"><small>${PARENTS[m.who]}より</small> <b>${{ a: '◎', b: '○', c: '△' }[m.mark]}</b> ${esc(m.text || { a: L('とても いいね！', 'とてもよく書けています'), b: L('いいね！', 'よく書けています'), c: L('もういちど かいてみよう', 'もう一度書いてみよう') }[m.mark])}</p></article>`).join('')}</div>`;
+  store.state.seen = [...new Set([...(store.state.seen || []), ...marks.map(m => m.id)])].slice(-400); save(); acts(el, { back: () => go('home') });
+});
+view('subject', (el, { s }) => {
+  const kid = app.kid, m = SUBJECTS[s], cur = currentUnit(kid, app.content, s, today()), list = app.content.units.filter(u => u.subject === s && u.ready);
+  el.innerHTML = `${top(L(m.g, m.n))}<div class="page narrow"><ul class="units" style="--c:${m.c};--s:${m.soft}">${list.map(u => { const x = app.content.unit(u.unitId), fin = isFinished(kid, x), p = unitProgress(kid, x); return `<li><button data-act="unit" data-u="${u.unitId}" class="${u.unitId === cur?.unitId ? 'cur' : ''}"><span class="ring" style="--p:${p * 100}">${fin ? ICON.crown : `${Math.round(p * 100)}%`}</span><span><b>${renderText(u.title)}</b><small>${u.unitId === cur?.unitId ? L('いま ここ', '今ここ') : ''}${u.grade !== app.grade ? `　小${u.grade}` : ''}</small></span></button></li>`; }).join('')}</ul></div>`;
+  acts(el, { back: () => go('home'), unit: b => go('unit', { id: b.dataset.u }) }); el.querySelector('.cur')?.scrollIntoView({ block: 'center' });
+});
+view('unit', (el, { id }) => {
+  const kid = app.kid, u = app.content.unit(id), m = SUBJECTS[u.subject], st = peekUnit(kid, id), best = Math.max(-1, ...st.tests.map(t => t.score / t.total)), back = () => go('unit', { id });
+  el.innerHTML = `${top(renderText(u.title))}<div class="page narrow unitpage" style="--c:${m.c};--s:${m.soft}"><div class="center">${mascot(isFinished(kid, u) ? 'cheer' : 'smile', kid.color)}<p class="stars" aria-label="${L('むずかしさ', '難しさ')} ${st.level}">${[1, 2, 3].map(i => `<i class="${i <= st.level ? 'on' : ''}">★</i>`).join('')}</p><p>${L('いまの むずかしさ', '今の難しさ')}：${['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][st.level]}</p></div>
+  <button class="btn big wide" data-act="lesson" ${u.lesson.length ? '' : 'disabled'}>${ICON.book}${L('せつめいを よむ', '説明を読む')}</button><button class="btn main big wide" data-act="drill" ${u.practice.length ? '' : 'disabled'}>${ICON.pen}${L('もんだいを とく', '問題を解く')}</button><button class="btn big wide" data-act="test" ${u.tests.length ? '' : 'disabled'}>${ICON.crown}${L('まとめテスト', 'まとめテスト')}${best >= 0 ? `<small>${L('さいこう', '最高')} ${Math.round(best * 100)}${L('てん', '点')}</small>` : ''}</button></div>`;
+  acts(el, { back: () => go('subject', { s: u.subject }), lesson: () => go('play', { plan: freePlan({ kind: 'lesson', unitId: id, count: 1 }), back }), drill: () => go('play', { plan: freePlan({ kind: 'unit', unitId: id, count: low() ? 6 : 10 }), back }), test: () => go('play', { plan: freePlan({ kind: 'test', unitId: id, count: u.tests.length }), back }) });
+});
+const HIRA = [...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん'], KATA = HIRA.map(c => String.fromCharCode(c.charCodeAt(0) + 0x60));
+view('kanji', async (el, { set } = {}) => {
+  const st = await loadStrokes(), kid = app.kid, sets = {}; const ks = app.index.kanji;
+  for (const g of Object.keys(ks).map(Number).filter(g => g <= app.grade).sort((a, b) => b - a)) sets[`${g}年`] = ks[g].filter(c => st[c]);
+  const names = low() ? [...Object.keys(sets), 'ひらがな', 'カタカナ'] : Object.keys(sets); sets['ひらがな'] = HIRA; sets['カタカナ'] = KATA; set = sets[set] ? set : names[0];
+  el.innerHTML = `${top(L('かきじゅん', '書き順'))}<div class="page"><div class="seg">${names.map(n => `<button data-act="set" data-n="${n}" aria-pressed="${n === set}">${n}</button>`).join('')}</div><div class="kgrid">${sets[set].map(c => `<button data-act="ch" data-c="${c}" class="${kid.kanji[c]?.ok >= 2 ? 'ok2' : kid.kanji[c]?.ok ? 'ok1' : ''}">${c}</button>`).join('')}</div><p class="small">${L('いろが ついた じは かけた じ。', '色がついた字は、正しく書けた字。')}　書き順のデータ：KanjiVG（CC BY-SA 3.0）</p></div>`;
+  acts(el, { back: () => go('home'), set: b => go('kanji', { set: b.dataset.n }), ch: b => go('write', { c: b.dataset.c, set, list: sets[set] }) });
+});
+const yomi = k => k ? `<p class="yomi">${k.y.map(y => `<span>${esc(y.replace('.', '・'))}</span>`).join('')}</p><p>${k.w.map(w => renderText(`{${w}}`)).join('　')}</p>` : '';
+view('write', async (el, { c, set, list }) => {
+  const st = await loadStrokes(), kid = app.kid; let w = null, mode = 'trace', t0 = 0; const i = list.indexOf(c);
+  el.innerHTML = `${top(`<span class="kfont">${c}</span>`)}<div class="page writepage"><div class="wr"></div><div class="wside">${yomi(app.index.yomi?.[c])}<div class="msg"><span></span></div><div class="btns"><button class="btn" data-act="demo">${L('おてほん', 'お手本')}</button><button class="btn" data-act="again">${L('さいしょから', '最初から')}</button><button class="btn" data-act="mode"></button><button class="btn main" data-act="next">${L('つぎの じ', '次の字')}</button></div><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a>（Ulrich Apel、CC BY-SA 3.0）</p></div></div>`;
+  const say = (t, k = '') => { const m = $(el, '.msg'); m.className = 'msg ' + k; m.firstElementChild.textContent = t; };
+  const run = () => { w?.stop(); t0 = Date.now(); $(el, '[data-act=mode]').textContent = mode === 'trace' ? L('みないで かく', '見ないで書く') : L('なぞって かく', 'なぞって書く'); w = makeWriter($(el, '.wr'), [c], st, { mode, say, onDone([r]) { const ok = !r.order && !r.reverse && r.shape < 2, sec = Math.min(120, Math.round((Date.now() - t0) / 1000)); emit(kid, 'write', { ch: c, mode, ok, ink: [r.w], sec }); say(ok ? L('できた！ かきじゅん ばっちり！', 'できた！ 書き順もばっちり。') : L('さいごまで かけたね。もういちど やってみよう。', '最後まで書けた。次はまちがえずに書けるかな？'), ok ? 'ok' : ''); } }); say(mode === 'trace' ? L('あかい まるから かきはじめよう。', '赤い丸から書き始めよう。') : L('おてほんを みないで かいてみよう。', 'お手本を見ないで書いてみよう。')); };
+  run(); acts(el, { back: () => go('kanji', { set }), demo: () => w.demo(), again: run, mode: () => { mode = mode === 'trace' ? 'write' : 'trace'; run(); }, next: () => go('write', { c: list[(i + 1) % list.length], set, list }) });
+  return () => w?.stop();
+});
+
+return { dailyPlan };
+})();
+const mjs_core_report_js = (() => {
+// 親の画面に出すまとめ。どの端末でも、同じ記録からは同じものが出る。
+const { replay, dayOf } = mjs_core_log_js;
+const { dayKey, addDays } = mjs_core_dates_js;
+const { TEST_PASS } = mjs_core_progress_js;
+
+function report(kidId, events, today = dayKey()) {
+  const wins = [], byId = new Map(), marks = new Map(), days = new Map(), before = new Map();
+  const D = k => { if (!days.has(k)) days.set(k, { day: k, answers: [], sessions: new Map(), lessons: [], writes: [], tests: [] }); return days.get(k); };
+  const kid = replay(kidId, events, (e, out) => {
+    const day = dayOf(e);
+    if (e.type === 'answer') {
+      byId.set(e.id, e); D(day).answers.push(e);
+      const b = before.get(e.key);
+      if (b && b.bad && b.day < day && e.result === 'ok') { wins.push({ day, kind: 'fix', text: e.q.prompt, subject: e.subject }); b.bad = false; }
+      if (e.result === 'ng' || e.result === 'hint') before.set(e.key, { bad: true, day }); else if (!b) before.set(e.key, { bad: false, day });
+      if (out.up) wins.push({ day, kind: 'up', unitId: e.unitId, subject: e.subject });
+    } else if (e.type === 'test') { D(day).tests.push(e); if (e.total && e.score >= e.total * TEST_PASS) wins.push({ day, kind: 'test', unitId: e.unitId, score: e.score, total: e.total }); }
+    else if (e.type === 'start') D(day).sessions.set(e.sid, { start: e }); else if (e.type === 'end') { const d = D(day), s = d.sessions.get(e.sid) || {}; d.sessions.set(e.sid, { ...s, end: e }); }
+    else if (e.type === 'lesson') D(day).lessons.push(e);
+    else if (e.type === 'write') { D(day).writes.push(e); if (e.ok && e.mode === 'write' && !before.has('w' + e.ch)) { before.set('w' + e.ch, {}); wins.push({ day, kind: 'write', text: e.ch }); } }
+    else if (e.type === 'mark') { if (!marks.has(e.ref)) marks.set(e.ref, {}); marks.get(e.ref)[e.who] = e; } // 同じ人の付け直しは新しい方。2人の分は別々に残る
+  });
+  let streak = 0; for (let d = kid.days[today]?.n ? today : addDays(today, -1); kid.days[d]?.n; d = addDays(d, -1)) streak++;
+  const free = [...byId.values()].filter(e => e.type === 'answer' && e.qtype === 'free').reverse();
+  return { kid, wins, days, marks, streak, free, waiting: free.filter(e => !marks.has(e.id)), answers: [...byId.values()] };
+}
+/** 1日の様子：done 最後までやった / part 途中 / free 自由な練習だけ / none なし */
+function dayStatus(rep, day) {
+  if (rep.kid.days[day]?.done) return 'done'; const d = rep.days.get(day); if (!d) return 'none';
+  return [...d.sessions.values()].some(s => s.start?.daily) ? 'part' : d.answers.length || d.writes.length || d.lessons.length ? 'free' : 'none';
+}
+
+return { report, dayStatus };
+})();
+const mjs_ui_parent_js = (() => {
+// おうちの人の画面。見せるものは全部、記録帳（log）から作る。だから、どの端末・どちらの親でも同じものが出る。
+const { book, app, store, save, emit, addKid, connect, wipe, backupText, restore, parentOnly, view, go, $, acts, modal, toast, loadKid, today } = mjs_ui_app_js;
+const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
+const { SUBJECTS, subjectsFor } = mjs_core_content_js;
+const { renderText, esc, plainText } = mjs_core_text_js;
+const { hashPin } = mjs_core_store_js;
+const { rate, weakUnits, dueKeys, isFinished } = mjs_core_progress_js;
+const { currentUnit, nowSetting } = mjs_core_plan_js;
+const { addDays, entryForGrade, gradeOf, parseDay } = mjs_core_dates_js;
+const { PARENTS, dayOf } = mjs_core_log_js;
+const { report, dayStatus } = mjs_core_report_js;
+const { allowed } = mjs_ui_transport_js;
+
+const digits = (label = '4けたの数字') => `<input inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]*" class="pinbox" type="password" aria-label="${label}">`;
+const kidForm = (k = {}, i = 0) => `<fieldset class="card kidform" data-i="${i}"><label>名前（よび名）<input name="name" maxlength="10" autocomplete="off" value="${esc(k.name || '')}"></label><label>学年<select name="grade">${[1, 2, 3, 4, 5, 6].map(g => `<option value="${g}" ${g === (k.grade || 1) ? 'selected' : ''}>小${g}</option>`).join('')}</select></label><div class="colors" role="radiogroup" aria-label="色">${Object.keys(COLORS).map(c => `<label><input type="radio" name="color${i}" value="${c}" ${c === (k.color || 'sky') ? 'checked' : ''}><span style="background:${COLORS[c][0]}"></span></label>`).join('')}</div></fieldset>`;
+const readForm = f => ({ name: $(f, '[name=name]').value.trim(), grade: +$(f, '[name=grade]').value, color: $(f, '[type=radio]:checked').value });
+const linkForm = () => `<label>受け口の場所（URL）<input class="lk-url" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(store.state.link?.url || '')}"></label><label>合言葉<input class="lk-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(store.state.link?.key || '')}"></label>`;
+/** 手で入れた合言葉の、空白・全角・大文字のちがいを直す（合言葉は小文字・数字・「-」だけ） */
+const cleanKey = v => v.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+async function doLink(el) {
+  const url = $(el, '.lk-url').value.trim(), key = cleanKey($(el, '.lk-key').value); if (!url || !key) { toast('場所と合言葉を入れてください'); return false; } if (!allowed(url)) { toast('受け口の場所がちがいます。https://script.google.com/ から /exec までを、全部はり付けてください'); return false; }
+  try { await connect({ url, key }); toast('つながりました'); return true; } catch (e) { toast('つながりません：' + e.message); return false; }
+}
+const setPin = v => { store.state.pinSalt = store.state.device; store.state.pin = hashPin(v, store.state.pinSalt); delete store.state.pinReset; };
+
+view('setup', el => {
+  el.innerHTML = `<div class="page narrow"><div class="logo">${mascot('smile', 'sky')}<h1>かしこ<span>イージー</span></h1></div><h2>はじめに（おうちの人へ）</h2><p>学年は4月に自動で上がります。</p>${kidForm({ grade: 5, color: 'sky' }, 0)}${kidForm({ grade: 1, color: 'sun' }, 1)}<p class="small">1人だけの時は、もう1つの名前を空のままにしてください。</p><div class="card"><label>おうちの人の暗証番号（4けた）${digits()}</label></div><p class="warn" role="alert" hidden></p><button class="btn main big wide" data-act="ok">始める</button><details class="card more"><summary>2台目の端末・控えから戻す</summary><p class="small">先にほかの端末で始めている時は、名前を入れずに、同じ受け口につないでください。</p>${linkForm()}<div class="btns"><button class="btn" data-act="link">つなぐ</button><button class="btn" data-act="import">控えから戻す</button></div></details></div>`;
+  const pinOk = () => { const v = $(el, '.pinbox').value, w = $(el, '.warn'); w.hidden = /^\d{4}$/.test(v); w.textContent = '暗証番号は4けたの数字にしてください。'; return w.hidden ? v : null; };
+  acts(el, { ok: () => {
+    const ks = [...el.querySelectorAll('.kidform')].map(readForm).filter(k => k.name), w = $(el, '.warn'); if (!ks.length) { w.hidden = false; w.textContent = '名前を1人は入れてください。'; return; } const pin = pinOk(); if (!pin) return;
+    setPin(pin); ks.forEach(k => addKid({ name: k.name, color: k.color, entry: entryForGrade(k.grade, today()) })); navigator.storage?.persist?.(); go('who');
+  }, link: async () => { const pin = pinOk(); if (!pin) return; if (await doLink(el)) { setPin(pin); save(); store.state.kids.length ? go('who') : toast('つながりましたが、まだ記録がありません'); } }, import: importFile });
+});
+/** 親のスマホだけで使う時の、初めの設定 */
+view('osetup', el => {
+  let who = null; el.innerHTML = `<div class="page narrow"><div class="logo">${mascot('smile', 'sky')}<h1>おうちの人の<span>画面</span></h1></div><p>この端末で見る人を選んでください。</p><div class="seg two" role="group">${Object.entries(PARENTS).map(([k, t]) => `<button data-act="who" data-w="${k}" aria-pressed="false">${t}</button>`).join('')}</div><div class="card"><h2>子どもの端末とつなぐ</h2><p class="small">子どもの端末と同じ場所と合言葉を入れます。あとで「控え・同期」からも入れられます。</p>${linkForm()}</div><div class="card"><label>暗証番号（4けた。なくてもよい）${digits()}</label></div><button class="btn main big wide" data-act="ok">始める</button><p class="center"><button class="btn ghost" data-act="import">控えを読み込む</button></p></div>`;
+  const keep = () => { if (!who) { toast('見る人を選んでください'); return false; } const p = $(el, '.pinbox').value; if (p && !/^\d{4}$/.test(p)) { toast('暗証番号は4けたの数字です'); return false; } if (p) setPin(p); store.state.viewer = who; save(); return true; };
+  acts(el, { who: b => { who = b.dataset.w; el.querySelectorAll('[data-w]').forEach(x => x.setAttribute('aria-pressed', x === b)); }, ok: async () => { if (!keep()) return; if ($(el, '.lk-url').value.trim() && !(await doLink(el))) return; navigator.storage?.persist?.(); go('parent'); }, import: () => { if (keep()) importFile(); } });
+});
+function importFile() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json,text/plain';
+  i.onchange = async () => { const f = i.files[0]; if (!f) return; try { const t = await f.text(); if (store.state.kids.length && !(await modal('<h2>控えを読み込みますか？</h2><p>控えの記録を、今の記録に足します。同じ記録は重なりません。暗証番号などの設定は、控えのものになります。</p>', [{ t: 'やめる', v: false }, { t: '読み込む', v: true, cls: 'main' }]))) return; const v = store.state.viewer; restore(t); if (parentOnly && v) { store.state.viewer = v; save(); } toast('控えを読み込みました'); go(parentOnly ? 'parent' : 'who'); } catch (e) { toast(e.message); } }; i.click();
+}
+async function exportFile() {
+  const f = new File([backupText()], `かしこイージー控え-${today()}.json`, { type: 'application/json' }), done = () => { store.state.exportedAt = today(); save(); toast('控えを書き出しました'); };
+  if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ files: [f] }); return done(); } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); done();
+}
+view('pin', el => {
+  const s = store.state, wait = s.pinReset ? Math.max(0, 24 - (Date.now() - s.pinReset) / 3600000) : null, into = () => go(parentOnly && s.viewer ? 'parent' : 'viewer');
+  if (!s.pin) return into();
+  el.innerHTML = `<header class="bar">${parentOnly ? '' : `<button class="round" data-act="back" aria-label="もどる">${ICON.back}</button>`}<h1>おうちの人</h1></header><div class="page narrow center"><p>${wait === 0 ? '新しい暗証番号を決めてください。' : '暗証番号（4けた）を入れてください。'}</p>${digits()}<p class="warn" role="alert" hidden></p><p class="small">${wait == null ? '<button class="btn ghost" data-act="forgot">番号をわすれた</button>' : wait > 0 ? `番号の決め直しを受け付けました。あと${Math.ceil(wait)}時間で決められます。` : ''}</p></div>`;
+  const i = $(el, '.pinbox'); i.focus();
+  i.oninput = () => { i.value = i.value.replace(/\D/g, ''); if (i.value.length < 4) return; if (wait === 0) { setPin(i.value); save(); into(); } else if (hashPin(i.value, s.pinSalt) === s.pin) { if (s.pinReset) { delete s.pinReset; save(); } into(); } else { i.value = ''; const w = $(el, '.warn'); w.hidden = false; w.textContent = '番号がちがいます。'; } };
+  acts(el, { back: () => go('who'), forgot: async () => { if (await modal('<h2>暗証番号を決め直しますか？</h2><p>子どもが変えてしまうのを防ぐため、24時間たってから新しい番号を決められます。記録は消えません。</p>', [{ t: 'やめる', v: false, cls: 'main' }, { t: '決め直す', v: true }])) { s.pinReset = Date.now(); save(); go('pin'); } } });
+});
+view('viewer', el => {
+  el.innerHTML = `<header class="bar"><h1>おうちの人</h1></header><div class="page narrow center"><p class="lead">どちらが見ますか？</p><div class="whos">${Object.entries(PARENTS).map(([k, t], i) => `<button class="who" data-act="w" data-w="${k}" style="--c:${i ? '#ff6f9c' : '#2aa5e6'};--s:${i ? '#ffe6ee' : '#e0f2fd'}">${mascot('smile', i ? 'pink' : 'sky')}<b>${t}</b></button>`).join('')}</div><p class="small">見られるものと、できることは同じです。評価とひとことに、付けた人が残ります。</p></div>`;
+  acts(el, { w: b => { store.state.viewer = b.dataset.w; save(); go('parent'); } });
+});
+
+const hm = s => s >= 3600 ? `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分` : s && s < 60 ? `${Math.round(s)}秒` : `${Math.round(s / 60)}分`;
+const pct = v => v.n ? `${Math.round(v.ok / v.n * 100)}%` : '—';
+const MD = d => { const x = parseDay(d); return `${x.getMonth() + 1}月${x.getDate()}日（${'日月火水木金土'[x.getDay()]}）`; }, clock = e => { const d = new Date(e.at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const unitName = id => { const u = app.index.units.find(u => u.unitId === id); return u ? renderText(u.title) : esc(id); };
+const STAT = { done: ['最後までやった', 'done'], part: ['途中まで', 'part'], free: ['自由な練習', 'free'], none: ['まだ', 'none'] };
+const RES = { ok: ['○', '1回で正解'], hint: ['△', 'ヒントや答え直しで正解'], ng: ['×', 'まちがい'], free: ['文', '記述'] }, MK = { a: '◎', b: '○', c: '△' };
+const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '書き順練習' };
+
+/** 子どもが書いた線。正しい画は黒、まちがえた画は赤 */
+function inkHtml(ink) {
+  return `<div class="inks">${ink.map(w => { let s = ''; for (const [k, p] of Array.isArray(w) ? w : []) { if (k === 'd') { s = ''; continue; } const n = String(p).split(' ').map(Number); if (n.some(x => !Number.isFinite(x)) || n.length < 4) continue; let d = ''; for (let i = 0; i + 1 < n.length; i += 2) d += `${i ? 'L' : 'M'}${n[i]} ${n[i + 1]}`; s += `<path d="${d}" class="${k === 'o' ? 'good' : 'bad'}"/>`; } return `<svg viewBox="-6 -6 121 121" role="img" aria-label="子どもが書いた字">${s}</svg>`; }).join('')}</div>`;
+}
+/** 1問の見返し：問題・子どもの答え・正解・解説 */
+function item(e, rep, open = false) {
+  const q = e.q, now = app.content.question(e.key), same = now && (now.ver === e.ver || e.key.includes('#')) ? now : null, [mk, word] = RES[e.result], marks = rep.marks.get(e.id) || {};
+  const picks = [].concat(e.pick ?? []), right = same && ['choice', 'listen'].includes(e.qtype) ? [same.answer] : same && e.qtype === 'multi' ? same.answer : null;
+  const choices = q.choices ? `<ul class="chs">${q.choices.map((c, i) => `<li class="${picks.includes(i) ? 'p' : ''}${(right ? right.includes(i) : c && c === q.answer) ? ' r' : ''}">${same?.choices?.[i]?.svg ? `<span class="apic">${same.choices[i].svg}</span>` : ''}${renderText(c)}${picks.includes(i) ? ' <small>← えらんだ</small>' : ''}</li>`).join('')}</ul>` : '';
+  return `<details class="item r-${e.result}" data-id="${esc(e.id)}" ${open ? 'open' : ''}><summary><span class="rm">${mk}</span><span class="sm"><b>${renderText(q.prompt)}</b><small>${clock(e)}　${SUBJECTS[e.subject].n}　${word}${marks.papa || marks.mama ? '　評価あり' : ''}</small></span></summary><div class="ib">
+    ${q.passage && same?.passage ? `<details><summary>文章「${renderText(same.passage.title || '')}」を見る</summary><div class="passage">${renderText(same.passage.body)}</div></details>` : ''}${same?.svg ? `<div class="fig">${same.svg}</div>` : q.svg && !same ? '<p class="small">図は、問題が新しくなったため出せません。</p>' : ''}${q.speech ? `<p>読み上げた言葉：${esc(q.speech)}</p>` : ''}${choices}
+    <dl><dt>子どもの答え</dt><dd>${e.ink ? inkHtml(e.ink) : `<span class="${e.qtype === 'free' ? 'mine' : ''}">${e.qtype === 'free' ? esc(e.said || '') : renderText(e.said || (picks.length ? '絵を選んだ' : '—'))}</span>`}${e.wrong?.length ? `<br><small>その前の答え：${e.wrong.map(w => renderText(String(w))).join(' ／ ')}</small>` : ''}</dd>
+    <dt>${e.qtype === 'free' ? '模範解答' : '正解'}</dt><dd>${renderText(q.answer) || '（絵）'}</dd>${q.points?.length ? `<dt>見る点</dt><dd>${q.points.map(p => renderText(p)).join('<br>')}</dd>` : ''}${q.explain ? `<dt>解説</dt><dd>${renderText(q.explain)}</dd>` : ''}</dl>
+    <p class="small">${KIND[e.ctx] || ''}・${unitName(e.unitId)}・${['', '基本', '標準', '応用'][e.level] || ''}・${hm(e.sec)}・ヒント${e.hints || 0}回${e.demo ? '・お手本を見た' : ''}・${e.nth}回目</p>${e.qtype === 'free' ? markBox(e, marks) : ''}</div></details>`;
+}
+function markBox(e, marks) {
+  const me = store.state.viewer, mine = marks[me];
+  return `<div class="marks">${Object.keys(PARENTS).filter(k => marks[k]).map(k => `<p class="mk"><small>${PARENTS[k]}</small> <b>${MK[marks[k].mark]}</b> ${esc(marks[k].text || '')}</p>`).join('')}<div class="mform" data-ref="${esc(e.id)}"><label>${PARENTS[me]}のひとこと（なくてもよい）<input class="cm" maxlength="80" value="${esc(mine?.text || '')}"></label><div class="btns">${[['a', '◎ とてもよい'], ['b', '○ よい'], ['c', '△ もう一度']].map(([k, t]) => `<button class="btn" data-act="mark" data-m="${k}" aria-pressed="${mine?.mark === k}">${t}</button>`).join('')}</div>${mine ? '<p class="small">もう一度押すと、自分の評価だけが新しくなります。</p>' : ''}</div></div>`;
+}
+function winList(list) {
+  const t = [], n = k => list.filter(w => w.kind === k), fix = n('fix'), wr = n('write');
+  n('test').forEach(w => t.push(`まとめテスト合格：${unitName(w.unitId)}（${w.score}/${w.total}）`)); if (fix.length) t.push(`前にまちがえた問題を ${fix.length}問、自分の力で正解<br><small>${fix.slice(-3).map(w => '「' + renderText(w.text) + '」').join('<br>')}</small>`);
+  const up = new Map(); n('up').forEach(w => up.set(w.unitId, (up.get(w.unitId) || 0) + 1)); up.forEach((c, id) => t.push(`3問連続正解で、難しい問題へ：${unitName(id)}`)); if (wr.length) t.push(`お手本なしで書けた字：${wr.map(w => esc(w.text)).join('、')}`);
+  return t.length ? `<ul class="plain wins">${t.map(x => `<li><span>★</span><div>${x}</div></li>`).join('')}</ul>` : '<p class="small">まだありません。</p>';
+}
+const syncLine = () => { const s = book.sync.status(); return !s.on ? 'ほかの端末とは、まだつないでいません。' : s.error ? `つながりません（${esc(s.error)}）。まだ送っていない記録 ${s.unsent}件は、つながった時に送ります。` : s.unsent ? `送っていない記録が ${s.unsent}件あります。` : `そろっています（${s.last ? new Date(s.last).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : 'これから'}）。`; };
+
+view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
+  const s = store.state; if (!s.viewer) return go('viewer'); id = s.kids.some(k => k.id === id) ? id : s.kids[0]?.id; const kid = s.kids.find(k => k.id === id); if (kid) await loadKid(kid); else if (tab !== 'data') tab = 'none';
+  const g = kid && gradeOf(kid, today()), T = today(), rep = kid && report(kid.id, book.log.events(kid.id), T), again = (o = {}) => go('parent', { tab, id, day, only, ...o });
+  const tabs = { look: 'がんばり', days: '記録', rate: '評価', free: `記述${rep?.waiting.length ? `（${rep.waiting.length}）` : ''}`, set: '設定', data: '控え・同期' };
+  el.innerHTML = `<header class="bar">${parentOnly ? '' : `<button class="round" data-act="back" aria-label="もどる">${ICON.back}</button>`}<h1>おうちの人</h1><button class="viewer" data-act="viewer" aria-label="見る人を変える"><b>${PARENTS[s.viewer]}</b><small>変える</small></button></header><div class="page">${kid ? `<div class="seg">${s.kids.map(k => `<button data-act="kid" data-id="${esc(k.id)}" aria-pressed="${k.id === id}">${esc(k.name)}（小${gradeOf(k, T)}）</button>`).join('')}</div>` : ''}<div class="tabs" role="tablist">${Object.entries(tabs).map(([k, t]) => `<button role="tab" data-act="tab" data-t="${k}" aria-selected="${k === tab}">${t}</button>`).join('')}</div><div class="pane"></div></div>`;
+  $(el, '[aria-selected=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const pane = $(el, '.pane'), last = n => Array.from({ length: n }, (_, i) => addDays(T, i - n + 1));
+  if (tab === 'none') pane.innerHTML = `<div class="card"><h2>まだ記録が届いていません</h2><p>「控え・同期」で子どもの端末とつなぐか、控えを読み込んでください。</p><p class="small">${syncLine()}</p></div>`;
+  else if (tab === 'look') {
+    const d = kid.days[T] || { sec: 0, n: 0, ok: 0 }, mon = addDays(T, -((parseDay(T).getDay() + 6) % 7)), week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), w = rate(kid, week), d14 = last(14), max = Math.max(1200, ...d14.map(k => kid.days[k]?.sec || 0)), st = STAT[dayStatus(rep, T)];
+    pane.innerHTML = `<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
+      <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><ul class="week">${week.map((k, i) => `<li class="${{ done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${dayStatus(rep, k) === 'done' ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
+      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は「きょうの学習」を最後までやった日。かしコインは全部で ${kid.coins}枚。</p></div></div>`;
+  } else if (tab === 'days' && day) {
+    const D = rep.days.get(day), all = D?.answers || [], list = only ? all.filter(e => e.result !== 'ok') : all, dd = kid.days[day] || { sec: 0, n: 0, ok: 0 };
+    pane.innerHTML = `<p><button class="btn" data-act="alldays">${ICON.back}日の一覧</button></p><h2>${MD(day)}　<span class="pill ${STAT[dayStatus(rep, day)][1]}">${STAT[dayStatus(rep, day)][0]}</span></h2><p>${hm(dd.sec)}、${dd.n}問中 ${dd.ok}問を1回で正解${D?.sessions.size ? `。学習：${[...D.sessions.values()].map(x => `${x.start ? clock(x.start) : '？'}〜${x.end ? clock(x.end) + (x.end.done ? '（最後まで）' : '（途中まで）') : '（途中）'}`).join('、')}` : ''}</p>${D?.lessons.length ? `<p class="small">読んだ説明：${[...new Set(D.lessons.map(l => unitName(l.unitId)))].join('、')}</p>` : ''}${D?.tests.map(t => `<p><b>まとめテスト</b> ${unitName(t.unitId)}：${t.score} / ${t.total}</p>`).join('') || ''}
+      <div class="seg sm"><button data-act="only" data-v="0" aria-pressed="${!only}">全部（${all.length}）</button><button data-act="only" data-v="1" aria-pressed="${only}">1回で正解しなかったもの（${all.filter(e => e.result !== 'ok').length}）</button></div><div class="items">${list.map(e => item(e, rep)).join('') || '<p class="card">問題の記録はありません。</p>'}</div>${D?.writes.length ? `<h2>自由な書き順練習</h2><div class="cards2">${D.writes.map(w => `<div class="card wcard">${inkHtml(w.ink || [])}<b>${esc(w.ch)}</b><small>${w.ok ? '○ 正しく書けた' : '△ まちがいあり'}</small></div>`).join('')}</div>` : ''}`;
+  } else if (tab === 'days') {
+    const ds = [...rep.days.keys()].filter(k => dayStatus(rep, k) !== 'none').sort().reverse().slice(0, 120);
+    pane.innerHTML = ds.length ? `<ul class="units dayl">${ds.map(k => { const d = kid.days[k] || { sec: 0, n: 0, ok: 0 }, x = STAT[dayStatus(rep, k)]; return `<li><button data-act="day" data-d="${k}"><span><b>${MD(k)}</b><small>${hm(d.sec)}・${d.n}問・1回で正解 ${pct(d)}</small></span><span class="pill ${x[1]}">${x[0]}</span></button></li>`; }).join('')}</ul>` : '<p class="card">まだ記録がありません。</p>';
+  } else if (tab === 'rate') {
+    const m = rate(kid, last(30)), weak = weakUnits(kid, app.content).slice(0, 6), us = Object.entries(kid.units).filter(([, u]) => u.n).sort((a, b) => (b[1].last || '') < (a[1].last || '') ? -1 : 1);
+    pane.innerHTML = `<div class="cols"><div class="card"><h2>教科ごと（30日。1回での正答率）</h2>${subjectsFor(g).map(x => { const v = m.sub[x] || { n: 0, ok: 0 }; return `<div class="prow"><span>${SUBJECTS[x].n}</span><span class="track"><i style="width:${v.n ? v.ok / v.n * 100 : 0}%;background:${SUBJECTS[x].c}"></i></span><b>${pct(v)}</b><small>${v.n}問</small></div>`; }).join('')}</div>
+      <div class="card"><h2>苦手な単元</h2>${weak.length ? `<ul class="plain">${weak.map(x => `<li><span>${SUBJECTS[x.unit.subject].n}：${renderText(x.unit.title)}</span><b>${Math.round(x.rate * 100)}%</b></li>`).join('')}</ul>` : '<p class="small">まだありません（5問以上やって、正答率75%より低い単元が出ます）。</p>'}<p class="small">まちがい直しを待っている問題：今日 ${dueKeys(kid, T).length}問、全部で ${Object.values(kid.q).filter(r => r.due).length}問。翌日に自動で出ます。</p></div>
+      <div class="card"><h2>今の単元</h2><ul class="plain">${subjectsFor(g).map(x => { const u = currentUnit(kid, app.content, x, T); return `<li><span>${SUBJECTS[x].n}：${u ? renderText(u.title) : '準備中'}</span></li>`; }).join('')}</ul></div>
+      <div class="card"><h2>単元ごと（やった順）</h2>${us.length ? `<ul class="plain">${us.map(([uid, u]) => { const c = app.content.unit(uid), t = u.tests.reduce((a, t) => t.total && t.score / t.total > (a ? a.score / a.total : -1) ? t : a, null); return `<li><div>${c ? SUBJECTS[c.subject].n + '：' : ''}${unitName(uid)}<br><small>${u.n}問・今の難しさ ${['', '基本', '標準', '応用'][u.level]}${t ? `・テスト最高 ${t.score}/${t.total}` : ''}${c && isFinished(kid, c) ? '・終わった' : ''}</small></div><b>${pct(u)}</b></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div></div>`;
+  } else if (tab === 'free') {
+    const seen = rep.free.filter(e => rep.marks.has(e.id)).slice(0, 40);
+    pane.innerHTML = `<h2>まだ評価していない記述（${rep.waiting.length}）</h2><div class="items">${rep.waiting.map(e => `<p class="small">${MD(dayOf(e))}</p>${item(e, rep, true)}`).join('') || '<p class="card">ありません。</p>'}</div><h2>評価した記述</h2><p class="small">もう1人の評価を見たり、自分の評価を足したりできます。</p><div class="items">${seen.map(e => `<p class="small">${MD(dayOf(e))}</p>${item(e, rep)}`).join('') || '<p class="card">まだありません。</p>'}</div>`;
+  } else if (tab === 'set') {
+    const c = kid.settings; pane.innerHTML = `<div class="cols"><div class="card"><h2>学校の進み具合（今ここ）</h2><p class="small">ふだんは月に合わせて自動で選びます。学校とずれている時だけ、今習っている単元を選んでください。その後のずれも自動で続きます。</p>${subjectsFor(g).map(x => `<label class="row">${SUBJECTS[x].n}<select data-now="${x}"><option value="">自動（月に合わせる）</option>${app.content.units.filter(u => u.subject === x).map(u => `<option value="${u.unitId}" ${c.now[x]?.unitId === u.unitId ? 'selected' : ''}>${u.grade !== g ? `小${u.grade} ` : ''}${esc(plainText(u.title))}${u.ready ? '' : '（準備中）'}</option>`).join('')}</select></label>`).join('')}</div>
+      <div class="card"><h2>先取り</h2>${subjectsFor(g).map(x => `<div class="row"><span>${SUBJECTS[x].n}</span><div class="seg sm">${[[0, '学校と同じ'], [1, '1か月'], [4, '1学期']].map(([n, t]) => `<button data-act="ahead" data-s="${x}" data-n="${n}" aria-pressed="${(c.ahead[x] || 0) === n}">${t}</button>`).join('')}</div></div>`).join('')}</div>
+      <div class="card"><h2>かしコイン ${coin} ${kid.coins}枚</h2><p class="small">ヒントなしで1回で正解すると1枚。1日の上限：</p><div class="seg sm">${[10, 20, 30].map(n => `<button data-act="cap" data-n="${n}" aria-pressed="${c.coinCap === n}">${n}枚</button>`).join('')}</div><p class="small">今はアプリの中で数えるだけです。</p><h2>音</h2><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="snd" data-v="${v}" aria-pressed="${(c.sound !== false) === v}">効果音を${t}</button>`).join('')}</div></div>
+      <div class="card"><h2>名前と学年</h2>${kidForm({ name: kid.name, grade: g, color: kid.color }, 0)}<div class="btns"><button class="btn main" data-act="ren">変える</button><button class="btn danger" data-act="del">この子を外す</button></div></div></div><p class="small">ここで変えたことは、つないである全部の端末に届きます。</p>`;
+    pane.querySelectorAll('[data-now]').forEach(x => { x.onchange = () => { emit(kid, 'set', { k: 'now.' + x.dataset.now, v: nowSetting(kid, app.content.units.find(u => u.unitId === x.value), T), who: s.viewer }); toast('変えました'); }; });
+  } else {
+    pane.innerHTML = `<div class="cols"><div class="card"><h2>ほかの端末とつなぐ</h2><p class="syncline">${syncLine()}</p>${linkForm()}<div class="btns"><button class="btn main" data-act="link">${s.link ? 'つなぎ直す' : 'つなぐ'}</button>${s.link ? '<button class="btn" data-act="sync">今すぐそろえる</button><button class="btn" data-act="cut">つなぐのをやめる</button>' : ''}</div><p class="small">つなぐと、名前・問題と答え・評価が受け口に送られます。</p></div><div class="card"><h2>記録の控え</h2><p>${book.volatile ? '<b>この開き方では記録が残りません。</b>' : `この端末に ${book.log.size}件の記録があります。`}月に1回くらい、控えを書き出しておくと安心です。</p><p class="small">前に書き出した日：${s.exportedAt || 'まだ'}</p><div class="btns"><button class="btn main" data-act="exp">控えを書き出す</button><button class="btn" data-act="imp">控えを読み込む</button></div></div><div class="card"><h2>ホーム画面に追加（iPhone・iPad）</h2><p>Safari の共有ボタン →「ホーム画面に追加」。通信がなくても使えます。追加しないで長く開かないと、Safari が記録を消すことがあります。</p><p><b>親のスマホ</b>では <a href="oya.html">おうちの人だけの入口</a> を開いてから追加してください。</p></div>
+      <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・絵・プログラムはこのアプリのために作ったものです。読み上げは端末の声を使います。</p></div></div>`;
+  }
+  acts(el, {
+    back: () => go('who'), viewer: () => go('viewer'), kid: b => again({ id: b.dataset.id, day: undefined }), tab: b => again({ tab: b.dataset.t, day: undefined }), day: b => go('parent', { tab: 'days', id, day: b.dataset.d }), alldays: () => again({ day: undefined }), only: b => again({ only: b.dataset.v === '1' }), exp: exportFile, imp: importFile,
+    mark: b => { const f = b.closest('[data-ref]'), a = book.log.get(f.dataset.ref), y = scrollY; emit(kid, 'mark', { ref: a.id, key: a.key, who: s.viewer, mark: b.dataset.m, text: $(f, '.cm').value.trim() }); again().then(() => scrollTo(0, y)); toast('評価を残しました'); },
+    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, cap: b => { emit(kid, 'set', { k: 'coinCap', v: +b.dataset.n, who: s.viewer }); again(); }, snd: b => { emit(kid, 'set', { k: 'sound', v: b.dataset.v === 'true', who: s.viewer }); again(); },
+    ren: () => { const f = readForm($(pane, '.kidform')); if (!f.name) return toast('名前を入れてください'); emit(kid, 'kid', { name: f.name, color: f.color, entry: f.grade === g ? kid.entry : entryForGrade(f.grade, T) }); toast('変えました'); again(); },
+    del: async () => { if (await modal(`<h2>「${esc(kid.name)}」を外しますか？</h2><p>つないである全部の端末で、一覧から消えます。元に戻せません。記録の中身は記録帳に残ります。</p>`, [{ t: 'やめる', v: false, cls: 'main' }, { t: '外す', v: true, cls: 'danger' }])) { emit(kid, 'kid', { gone: true }); s.kids = s.kids.filter(k => k !== kid); app.kid = null; save(); s.kids.length || parentOnly ? go('parent') : go('setup'); } },
+    add: () => { const k = addKid({ name: `${s.kids.length + 1}人目`, color: 'leaf', entry: entryForGrade(1, T) }); go('parent', { tab: 'set', id: k.id }); },
+    pin: () => { const v = $(pane, '.pinbox').value; if (!/^\d{4}$/.test(v)) return toast('4けたの数字を入れてください'); setPin(v); save(); $(pane, '.pinbox').value = ''; toast('番号を変えました'); },
+    link: async () => { if (await doLink(pane)) go('parent', { tab: s.kids.length ? 'data' : 'look' }); }, sync: async () => { await book.sync.run(); again(); }, cut: async () => { await connect(null); again(); },
+    wipe: async () => { if (await modal(`<h2>この端末の記録を全部消しますか？</h2><p>名前・記録・暗証番号・つなぐ設定が、この端末から消えます。元に戻せません。${book.sync.status().on ? 'ほかの端末と受け口の記録は残ります。' : '控えがなければ、記録はなくなります。'}</p>`, [{ t: 'やめる', v: false, cls: 'main' }, { t: '全部消す', v: true, cls: 'danger' }])) { await wipe(); location.reload(); } },
+  });
+});
+
+return { exportFile };
+})();
+const mjs_ui_main_js = (() => {
+const { book, store, go, app, getData, loadKid, openBook, parentOnly } = mjs_ui_app_js;
+
+
+
+
+function boot() { app.kid = null; const s = store.state; go(parentOnly ? (s.viewer ? 'pin' : s.pin ? 'pin' : 'osetup') : s.kids.length ? 'who' : 'setup'); }
+if (store.recovered) console.warn('記録がこわれていたので、1つ前の控えから戻しました');
+let day = new Date().toDateString();
+openBook().then(() => {
+  boot(); book.sync.run(); setInterval(() => { if (!document.hidden) book.sync.run(); }, 60000); addEventListener('online', () => book.sync.run());
+  // 日付が変わった時・別のタブで進んだ時は、開き直した所で新しくする
+  document.addEventListener('visibilitychange', () => {
+    book.sync.run(); if (document.hidden) return;
+    const v = document.documentElement.dataset.view, changed = store.refresh();
+    if (changed || (day !== new Date().toDateString() && v !== 'play')) { day = new Date().toDateString(); const id = app.kid?.id, k = store.state.kids.find(x => x.id === id); if (k && v === 'home') loadKid(k).then(() => go('home')); else if (changed || v !== 'home') boot(); }
+  });
+});
+if ('serviceWorker' in navigator && !globalThis.__DATA__ && document.querySelector('script[src="app.js"]')) navigator.serviceWorker.register('sw.js').catch(e => console.warn('通信なしの準備ができませんでした', e));
+getData('index').catch(() => {});
+
+return {  };
+})();
+})();
