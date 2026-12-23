@@ -356,7 +356,7 @@ function addLow(a, b) { // さくらんぼ計算の言葉
 }
 function subLow(a, b) {
   if (a > 10 && a < 20 && b < 10 && b > a - 10) { const o = a - 10; return { hints: [`${a}を 10と ${o}に わけよう。`, `10から ${b}を ひくと いくつ？ のこった ${o}も たすよ。`], explain: `${a}を 10と ${o}に わける。10−${b}＝${10 - b}。\n${10 - b}＋${o}＝${a - b}。` }; }
-  return { hints: ['おなじ くらいどうしで ひこう。', `${b}に いくつ たすと ${a}に なるかな？`], explain: `${a}から ${b}を とると ${a - b}。\nたしかめ：${a - b}＋${b}＝${a}。` };
+  return { hints: ['おなじ くらいどうしで ひこう。', a > 20 && b < 10 && a % 10 >= b ? `10の たばは そのまま。${a % 10}から ${b}を ひこう。` : `${b}に いくつ たすと ${a}に なるかな？`], explain: `${a}から ${b}を とると ${a - b}。\nたしかめ：${a - b}＋${b}＝${a}。` };
 }
 const carry = (a, b) => (a % 10) + (b % 10) >= 10;
 const borrow = (a, b) => (a % 10) < (b % 10);
@@ -407,7 +407,7 @@ const GENERATORS = {
   clock: (p, r) => {
     const h = int(r, [1, 12]), m = int(r, [0, 60 / p.step - 1]) * p.step;
     if (!m) return { prompt: 'なんじ ですか。', svg: clockSvg(h, 0), answer: String(h), unit: 'じ', hints: ['ながい はりが 12の ところ。ちょうど なんじだよ。', 'みじかい はりが さして いる すうじを 見よう。'], explain: `ながい はりが 12を さして いるから、ちょうど ${h}じ。` };
-    return { prompt: 'なんじ なんぷん ですか。', svg: clockSvg(h, m), answer: [String(h), String(m)], unit: ['じ', 'ふん'], hints: ['みじかい はりが なんじ、ながい はりが なんぷん。', `みじかい はりは ${h}を すぎた ところ。ながい はりは、すうじ 1つで 5ふん。`], explain: `みじかい はりで ${h}じ。ながい はりで ${m}ふん。` };
+    return { prompt: 'なんじ なんぷん ですか。', svg: clockSvg(h, m), answer: [String(h), String(m)], unit: ['じ', pun(m)], hints: ['みじかい はりが なんじ、ながい はりが なんぷん。', `みじかい はりは ${h}を すぎた ところ。ながい はりは、すうじ 1つで 5ふん。`], explain: `みじかい はりで ${h}じ。ながい はりで ${m}${pun(m)}。` };
   },
 };
 function twoFrac(p, r, name) {
@@ -420,6 +420,7 @@ function fracSum(p, r, sign) {
   const L = lcm(a.d, b.d), x = a.n * L / a.d, y = b.n * L / b.d, v = sign > 0 ? add(a, b) : sub(a, b), s = sign > 0 ? '＋' : '−', t = x + sign * y;
   return { prompt: `${B(a)} ${s} ${B(b)} ＝`, answer: F(v), check: `${F(a)}${sign > 0 ? '+' : '-'}${F(b)}`, hints: p.same ? ['分母が同じだから、分子だけ計算しよう。', '答えは{約分|やくぶん}できるかな？'] : [`分母を ${a.d} と ${b.d} の最小{公倍数|こうばいすう}にそろえよう。`, `分母を ${L} にすると {${x}/${L}} ${s} {${y}/${L}}。`], explain: `{${x}/${L}}${s}{${y}/${L}}＝{${t}/${L}}${v.d !== L ? `。{約分|やくぶん}して ${B(v)}` : ''}。` };
 }
+const pun = m => '013468'.includes(String(m).slice(-1)) ? 'ぷん' : 'ふん'; // 10ぷん・15ふん
 function clockSvg(h, m) {
   const at = (deg, len) => { const t = deg * Math.PI / 180; return [(100 + len * Math.sin(t)).toFixed(1), (100 - len * Math.cos(t)).toFixed(1)]; };
   let s = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="94" fill="#fff" stroke="#1d2b4f" stroke-width="5"/>';
