@@ -63,11 +63,12 @@ ruby{ruby-align:center}rt{font-size:.52em;font-weight:500}
 .lesson{max-width:760px;margin:0 auto;width:100%}.lesson .body{font-size:1.12em;line-height:2.1}.lesson h1{margin:4px 0 10px;line-height:1.7}
 .fig{background:#fff;border:2px solid var(--line);border-radius:18px;padding:10px;margin:10px 0;display:grid;place-items:center}.fig svg{width:100%;max-width:460px;max-height:min(44vh,340px);display:block}
 .qhead{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px}.tag{background:var(--s);color:var(--c);border-radius:99px;padding:3px 14px;font-weight:800;font-size:.9rem}
-.prompt{font-size:1.22em;font-weight:700;line-height:2;margin:6px 0 10px}.prompt.short{font-size:clamp(1.7em,7vw,2.5em);line-height:1.8}
+.prompt{font-size:1.22em;font-weight:700;line-height:2;margin:6px 0 10px}.prompt b,.prompt strong,.sm b b,.sm b strong{color:#0b4f9c;background:linear-gradient(transparent 70%,#ffd766 70%)}.prompt.short{font-size:clamp(1.7em,7vw,2.5em);line-height:1.8}
+.scene svg{display:block;width:100%;max-height:min(22vh,190px);margin:4px auto 6px}
 .passage{background:#fff;border:2px solid var(--line);border-radius:18px;padding:12px 16px;max-height:44vh;overflow:auto;-webkit-overflow-scrolling:touch;line-height:2.15;margin-bottom:10px}
 .q{display:grid;gap:10px 28px;padding-bottom:12px;grid-template-columns:minmax(0,1fr)}
-@media(min-width:760px){.q{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.q .ans{padding-top:52px}.passage{max-height:60vh}.t-kanji-write.q{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}.t-kanji-write .ans{padding-top:0}}
-@media(min-width:760px) and (orientation:portrait){.q:not(.has-passage){grid-template-columns:minmax(0,620px);justify-content:center}.q:not(.has-passage) .ans{padding-top:0}}
+@media(min-width:760px),(min-width:640px) and (orientation:landscape){.q{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.q .ans{padding-top:52px;position:sticky;top:76px}.passage{max-height:60vh}.t-kanji-write.q{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}.t-kanji-write .ans{padding-top:0}}
+@media(min-width:760px) and (orientation:portrait){.q:not(.has-passage){grid-template-columns:minmax(0,620px);justify-content:center}.q:not(.has-passage) .ans{padding-top:0;position:static}}
 .frac{display:inline-grid;text-align:center;vertical-align:middle;line-height:1.15;margin:0 .12em;font-size:.86em;min-width:1em}.frac span:first-child{border-bottom:.08em solid currentColor;padding:0 .2em}.frac span:last-child{padding:0 .2em}.mixed{white-space:nowrap}
 .blank{display:inline-block;width:3.4em;height:1.5em;border:2px solid var(--main);border-radius:8px;vertical-align:middle;background:#fff}
 .ask{color:#a8321a;border-bottom:3px solid #f0a088}section.ask{color:inherit;border:0}
@@ -98,7 +99,7 @@ textarea{width:100%;border:3px solid var(--line);border-radius:16px;padding:12px
 .pad path{fill:none;stroke-linecap:round;stroke-linejoin:round}.pad .gl path{stroke:#e6dbc6;stroke-width:.6;stroke-dasharray:2 2}.pad .guide path{stroke:#e8e3da;stroke-width:6.500}.pad .guide .now{stroke:#bcdcf0}.pad .guide .start{fill:#e2336b}.pad .done path{stroke:var(--ink);stroke-width:5.5}.pad .demo path{stroke:#e2336b;stroke-width:5.5}.pad .demo text{font-size:8px;font-weight:800;fill:#e2336b}.pad .live{stroke:#1277b5;stroke-width:5}.pad .live.bad{stroke:#c94a24}
 .dots{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.dots span{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:.8rem;font-weight:800;color:var(--sub);background:#fff}.dots .d{background:var(--main);border-color:var(--main);color:#fff}.dots .n{border-color:#e2336b;color:#e2336b}
 .msg{background:var(--soft);border-radius:16px;padding:10px 14px;margin-top:10px;font-weight:800;min-height:56px;display:flex;align-items:center;line-height:1.6}.msg.ok{background:var(--ok)}.msg.ng{background:var(--ng)}
-.writepage{display:grid;gap:12px}.wside .btns .btn{flex:1 1 40%}@media(min-width:760px) and (orientation:landscape){.writepage{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start}.padwrap{width:min(100%,66dvh,520px)}}
+.writepage{display:grid;gap:12px}.wside .btns .btn{flex:1 1 40%}@media(min-width:640px) and (orientation:landscape){.writepage{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start}.padwrap{width:min(100%,66dvh,520px)}}
 .kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:8px;margin:14px 0}.kgrid button{aspect-ratio:1;border-radius:14px;background:#fff;border:2px solid var(--line);font-size:1.75rem;font-family:"YuKyokasho","UD Digi Kyokasho N-R","Hiragino Maru Gothic ProN",sans-serif}.kgrid .ok1{background:#fff3c4}.kgrid .ok2{background:#d2f1d5;border-color:#8fcf9b}
 /* おうちの人 */
 label{display:block;margin:10px 0;font-weight:700}input:not([type=radio]):not([type=file]),select{display:block;width:100%;min-height:48px;border:2px solid var(--line);border-radius:12px;padding:6px 12px;background:#fff;font-size:16px;margin-top:4px}.pinbox{text-align:center;letter-spacing:.5em;max-width:200px;font-size:24px!important}.center .pinbox{margin:auto}
@@ -113,6 +114,7 @@ label{display:block;margin:10px 0;font-weight:700}input:not([type=radio]):not([t
 .toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-b));transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:16px;padding:12px 20px;font-weight:700;z-index:30;width:max-content;max-width:calc(100vw - 32px)}
 @media(prefers-reduced-motion:reduce){*,::before{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}.confetti{display:none}}
 .yomi{display:flex;flex-wrap:wrap;gap:6px}.yomi span{background:#fff;border:2px solid var(--line);border-radius:10px;padding:0 10px;font-weight:700}
+@media(orientation:landscape) and (max-height:480px){.q .ans{padding-top:0}.foot{padding-top:8px}.foot .btn{min-height:48px}.foot .round{width:48px;height:48px}.scene svg{max-height:90px}}
 @media(max-width:759px){section.ask .fig svg{max-height:min(27vh,240px)}}
 @media(min-width:760px) and (min-height:600px){body{font-size:18px}:root[data-level=low] body{font-size:20px}}
 .apic{display:inline-block;width:90px;vertical-align:middle}.apic svg{width:100%;display:block}

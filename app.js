@@ -406,7 +406,8 @@ const GENERATORS = {
   // とけいを読む {step:30}（30＝なんじはん、5、1）
   clock: (p, r) => {
     const h = int(r, [1, 12]), m = int(r, [0, 60 / p.step - 1]) * p.step;
-    return { prompt: 'なんじ なんぷん ですか。', svg: clockSvg(h, m), answer: [String(h), String(m)], unit: ['じ', 'ふん'], hints: ['みじかい はりが なんじ、ながい はりが なんぷん。', `みじかい はりは ${h}を ${m ? 'すぎた ところ' : 'さして いるよ'}。`], explain: `みじかい はりで ${h}じ。ながい はりで ${m}ふん。` };
+    if (!m) return { prompt: 'なんじ ですか。', svg: clockSvg(h, 0), answer: String(h), unit: 'じ', hints: ['ながい はりが 12の ところ。ちょうど なんじだよ。', 'みじかい はりが さして いる すうじを 見よう。'], explain: `ながい はりが 12を さして いるから、ちょうど ${h}じ。` };
+    return { prompt: 'なんじ なんぷん ですか。', svg: clockSvg(h, m), answer: [String(h), String(m)], unit: ['じ', 'ふん'], hints: ['みじかい はりが なんじ、ながい はりが なんぷん。', `みじかい はりは ${h}を すぎた ところ。ながい はりは、すうじ 1つで 5ふん。`], explain: `みじかい はりで ${h}じ。ながい はりで ${m}ふん。` };
   },
 };
 function twoFrac(p, r, name) {
@@ -423,9 +424,10 @@ function clockSvg(h, m) {
   const at = (deg, len) => { const t = deg * Math.PI / 180; return [(100 + len * Math.sin(t)).toFixed(1), (100 - len * Math.cos(t)).toFixed(1)]; };
   let s = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="94" fill="#fff" stroke="#1d2b4f" stroke-width="5"/>';
   for (let i = 0; i < 60; i++) { const [a, b] = at(i * 6, 90), [c, d] = at(i * 6, i % 5 ? 86 : 81); s += `<path d="M${a} ${b}L${c} ${d}" stroke="#1d2b4f" stroke-width="${i % 5 ? 1.2 : 3}"/>`; }
-  for (let i = 1; i <= 12; i++) { const [x, y] = at(i * 30, 68); s += `<text x="${x}" y="${y}" font-size="19" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#1d2b4f">${i}</text>`; }
   const [hx, hy] = at((h % 12) * 30 + m / 2, 42), [mx, my] = at(m * 6, 76);
-  return s + `<path d="M100 100L${hx} ${hy}" stroke="#e2336b" stroke-width="8" stroke-linecap="round"/><path d="M100 100L${mx} ${my}" stroke="#1277b5" stroke-width="5" stroke-linecap="round"/><circle cx="100" cy="100" r="6" fill="#1d2b4f"/></svg>`;
+  s += `<path d="M100 100L${hx} ${hy}" stroke="#e2336b" stroke-width="8" stroke-linecap="round"/><path d="M100 100L${mx} ${my}" stroke="#1277b5" stroke-width="5" stroke-linecap="round"/><circle cx="100" cy="100" r="6" fill="#1d2b4f"/>`;
+  for (let i = 1; i <= 12; i++) { const [x, y] = at(i * 30, 68); s += `<text paint-order="stroke" stroke="#fff" stroke-width="4" x="${x}" y="${y}" font-size="19" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#1d2b4f">${i}</text>`; } // 針で数字がかくれないように、上に置く
+  return s + '</svg>';
 }
 /** generator つきの問題から、種 seed の1問を作る */
 function instantiate(q, seed) {
@@ -1087,7 +1089,7 @@ function currentUnit(kid, content, subject, today) {
 const acc = (kid, u) => { const s = peekUnit(kid, u.unitId); return s.n ? s.ok / s.n : 0; };
 
 /** 学年ごとの量。小5・小6は約15〜20分、小1・小2は約10分 */
-const sizeFor = grade => grade <= 2 ? { review: 4, subjects: 2, unit: 4, calc: 3, kanji: 1 } : { review: 6, subjects: 2, unit: 6, calc: 4, kanji: 2 };
+const sizeFor = grade => grade <= 2 ? { review: 4, subjects: 2, unit: 4, calc: 3, kanji: 2 } : { review: 6, subjects: 2, unit: 6, calc: 4, kanji: 3 };
 const WEIGHT = { kokugo: 3, sansu: 3, rika: 2, shakai: 2, eigo: 2 };
 
 function buildDaily(kid, content, now = new Date()) {
@@ -1095,31 +1097,33 @@ function buildDaily(kid, content, now = new Date()) {
   const due = dueKeys(kid, today).filter(k => content.question(k)).slice(0, size.review);
   if (due.length) steps.push({ kind: 'review', keys: due, count: due.length });
   // しばらくやっていない教科から（国語と算数は出やすくする）
-  const subs = subjectsFor(grade).map((s, i) => {
+  const all = subjectsFor(grade).map((s, i) => {
     const unit = currentUnit(kid, content, s, today);
     const last = content.units.filter(u => u.subject === s).map(u => peekUnit(kid, u.unitId).main).filter(Boolean).sort().at(-1);
     return { s, i, unit, w: (last ? Math.min(14, daysBetween(last, today)) : 14) * WEIGHT[s] };
-  }).filter(x => x.unit).sort((a, b) => b.w - a.w || a.i - b.i).slice(0, size.subjects);
+  }).filter(x => x.unit), subs = [...all].sort((a, b) => b.w - a.w || a.i - b.i).slice(0, size.subjects);
   for (const { unit } of subs) {
     const u = peekUnit(kid, unit.unitId);
     if (!u.lesson && unit.lesson.length) steps.push({ kind: 'lesson', unitId: unit.unitId, count: 1 });
     if (readyForTest(kid, unit, today)) steps.push({ kind: 'test', unitId: unit.unitId, count: unit.tests.length });
     else if (unit.practice.length) steps.push({ kind: 'unit', unitId: unit.unitId, count: Math.min(size.unit, unit.practice.reduce((n, q) => n + (q.generator ? 5 : 1), 0)) });
   }
-  const learnt = content.units.filter(u => u.ready && u.grade <= grade && Math.min(...u.abs) <= Math.max(targetAbs(kid, u.subject, today), ...subs.filter(x => x.s === u.subject).map(x => Math.min(...x.unit.abs))))
+  const learnt = content.units.filter(u => u.ready && u.grade <= grade && Math.min(...u.abs) <= Math.max(targetAbs(kid, u.subject, today), ...all.filter(x => x.s === u.subject).map(x => Math.min(...x.unit.abs))))
     .map(u => content.unit(u.unitId));
-  for (const x of subs) if (!learnt.includes(x.unit)) learnt.push(x.unit);
+  for (const x of all) if (!learnt.includes(x.unit)) learnt.push(x.unit);
   const gens = learnt.flatMap(u => u.practice.filter(q => q.generator)).sort((a, b) => genCount(kid, a) - genCount(kid, b));
   if (gens.length) {
     const base = 100000 + daysBetween('2026-01-01', today) * 10; // 単元の練習の種（1から順）とぶつからない番号
     const keys = Array.from({ length: size.calc }, (_, i) => `${gens[i % gens.length].id}#${base + i}`);
     steps.push({ kind: 'calc', keys, count: keys.length });
   }
-  const kan = learnt.flatMap(u => u.practice.filter(q => q.type === 'kanji-write')).filter(q => !due.includes(q.key))
+  const kan = learnt.flatMap(u => u.practice.filter(q => q.type === 'kanji-write' || isKanjiUnit(u))).filter(q => !due.includes(q.key))
     .sort((a, b) => (kid.q[a.key]?.last || '') < (kid.q[b.key]?.last || '') ? -1 : (kid.q[a.key]?.last || '') > (kid.q[b.key]?.last || '') ? 1 : 0).slice(0, size.kanji);
   if (kan.length) steps.push({ kind: 'kanji', keys: kan.map(q => q.key), count: kan.length });
   return { date: today, i: 0, steps: steps.map(s => ({ ...s, done: 0, asked: [], res: [] })) };
 }
+/** 漢字の単元。数が多いので、まとめテストの後も「漢字練習」で残りを毎日少しずつ出す */
+const isKanjiUnit = u => u.practice.filter(q => q.type === 'kanji-write').length > u.practice.length / 3;
 const genCount = (kid, q) => kid.gen?.[q.id] || 0;
 /** 計算練習の次の種。毎回ちがう数になる */
 function nextSeed(kid, q) { return genCount(kid, q) + 1; }
@@ -1130,7 +1134,7 @@ function pickNext(kid, unit, asked, lastQ = null) {
   const cand = unit.practice.map((q, i) => {
     const r = kid.q[q.key], timesHere = asked.filter(k => k.split('#')[0] === q.id).length;
     let c = Math.abs((q.level || 1) - lv) * 100 + (q.level > lv ? 20 : 0) + i / 1000;
-    if (q.generator) c += genCount(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += 50 + (r.last === today ? 60 : 0) + (r.ok ? 20 : 0);
+    if (q.generator) c += genCount(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += (r.ok ? 130 : 50) + (r.last === today ? 60 : 0); // できた問題より、難しさが1つちがう初めての問題を先に
     if (r?.due) c += 200;                                   // 直しの日に出るものは、今日は後回し
     if (used.has(q.id)) c += q.generator ? timesHere * 30 : 1e6;
     if (lastQ?.passageId && q.passageId === lastQ.passageId && !r) c -= 260;
@@ -1162,10 +1166,10 @@ const { SUBJECTS } = mjs_core_content_js;
 const freePlan = (...steps) => ({ free: true, date: today(), i: 0, steps: steps.map(s => ({ done: 0, asked: [], res: [], ...s })) });
 function stepName(s) {
   const u = s.unitId && app.content.unit(s.unitId);
-  return { review: L('まちがいなおし', 'まちがい直し'), lesson: u?.title, unit: u?.title, test: L('まとめテスト', 'まとめテスト'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かきじゅん れんしゅう', '書き順練習') }[s.kind];
+  return { review: L('まちがいなおし', 'まちがい直し'), lesson: u?.title, unit: u?.title, test: L('まとめテスト', 'まとめテスト'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かんじ れんしゅう', '漢字練習') }[s.kind];
 }
 function stepColor(s) { const u = s.unitId && app.content.unit(s.unitId); return u ? SUBJECTS[u.subject] : s.kind === 'review' ? { c: '#c2410c', soft: '#ffe9d9', i: ICON.redo } : s.kind === 'calc' ? { ...SUBJECTS.sansu, i: ICON.calc } : { ...SUBJECTS.kokugo, i: ICON.pen }; }
-const stepIntro = s => ({ review: L('まえに まちがえた もんだいだよ。こんどは できるかな？', '前にまちがえた問題です。今度はできるかな？'), lesson: L('まず せつめいを よもう。', 'まず説明を読もう。'), unit: L(`もんだいを ${s.count}もん とくよ。`, `問題を${s.count}問とくよ。`), test: L(`${s.count}もん。ヒントは ないよ。さいごに こたえあわせ。`, `全部で${s.count}問。ヒントはなし。答え合わせは最後に。`), calc: L(`けいさんを ${s.count}もん。`, `計算を${s.count}問。`), kanji: L('ゆびで ていねいに かこう。', '指でていねいに書こう。') }[s.kind]);
+const stepIntro = s => ({ review: L('まえに まちがえた もんだいだよ。こんどは できるかな？', '前にまちがえた問題です。今度はできるかな？'), lesson: L('まず せつめいを よもう。', 'まず説明を読もう。'), unit: L(`もんだいを ${s.count}もん とくよ。`, `問題を${s.count}問とくよ。`), test: L(`${s.count}もん。ヒントは ないよ。さいごに こたえあわせ。`, `全部で${s.count}問。ヒントはなし。答え合わせは最後に。`), calc: L(`けいさんを ${s.count}もん。`, `計算を${s.count}問。`), kanji: L('ゆびで ていねいに かこう。', '漢字の書きと読みの練習です。書く時は、指でていねいに。') }[s.kind]);
 
 view('play', async (el, { plan, back }) => {
   const kid = app.kid, sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), began = Date.now(), daily = !plan.free; await loadStrokes(); let ended = false;
@@ -1232,7 +1236,7 @@ view('play', async (el, { plan, back }) => {
     const trace = v => ({ said: q.type === 'kanji-write' ? '' : said(q, v), pick: ['choice', 'listen', 'multi'].includes(q.type) ? v : undefined, ink: q.type === 'kanji-write' ? v.map(x => x.w) : undefined, wrong, hints, demo: assisted });
     const c = SUBJECTS[q.subject], memo = q.subject === 'sansu' && q.type === 'number', max = maxTries(q);
     stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${s.kind === 'review' ? L('まちがいなおし', 'まちがい直し') : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span>${readBtn()}</div>
-      ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2><div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
+      ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2>${q.passage.svg ? `<div class="scene" aria-hidden="true">${q.passage.svg}</div>` : ''}<div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
       <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig">${q.svg}</div>` : ''}
       ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('きく', '聞く')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="small novoice" hidden></p>` : ''}
       <div class="hints" aria-live="polite"></div>${memo ? `<details class="memo"><summary>${ICON.pen}${L('けいさんメモ', '計算メモ')}</summary><canvas></canvas><button type="button" class="btn" data-wipe>${L('ぜんぶ けす', '全部消す')}</button></details>` : ''}</section>
@@ -1240,7 +1244,8 @@ view('play', async (el, { plan, back }) => {
       <div class="foot">${test ? '' : `<button class="btn" data-hint>${q.type === 'kanji-write' ? `${ICON.play}${L('おてほん', 'お手本')}` : `${ICON.bulb}${L('ヒント', 'ヒント')}`}</button>`}${q.type === 'kanji-write' ? '' : `<button class="btn main" data-ok disabled>${q.type === 'free' ? L('だす', '出す') : L('こたえる', '答える')}</button>`}</div>`;
     const okB = $(stage, '[data-ok]'), hintB = $(stage, '[data-hint]'), hintBox = $(stage, '.hints');
     const syncHint = () => { if (hintB && q.type !== 'kanji-write') { hintB.disabled = over || hints >= (q.hints?.length || 0); } };
-    const addHint = () => { if (hints < (q.hints?.length || 0)) { hintBox.insertAdjacentHTML('beforeend', `<div class="hint">${ICON.bulb}<p>${renderText(q.hints[hints++])}</p></div>`); hintBox.lastElementChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } syncHint(); };
+    const reveal = h => { const b = x => x?.getBoundingClientRect(), top = (b(document.querySelector('.bar,.playbar,header'))?.bottom || 0) + 8, low = b($(stage, '.foot'))?.top ?? innerHeight, y = b(h).top - top; scrollBy({ top: Math.min(y, Math.max(b(h).bottom, b($(stage, '.ans'))?.bottom || 0) - low + 8), behavior: 'smooth' }); }; // ヒントと答えのらんが、いっしょに見える所まで動かす
+    const addHint = () => { if (hints < (q.hints?.length || 0)) { hintBox.insertAdjacentHTML('beforeend', `<div class="hint">${ICON.bulb}<p>${renderText(q.hints[hints++])}</p></div>`); reveal(hintBox.lastElementChild); } syncHint(); };
     const submit = () => {
       if (over || !input) return;
       if (!input.ready()) { input.next?.(); return; }
@@ -1491,7 +1496,7 @@ const MD = d => { const x = parseDay(d); return `${x.getMonth() + 1}月${x.getDa
 const unitName = id => { const u = app.index.units.find(u => u.unitId === id); return u ? renderText(u.title) : esc(id); };
 const STAT = { done: ['最後までやった', 'done'], part: ['途中まで', 'part'], free: ['自由な練習', 'free'], none: ['まだ', 'none'] };
 const RES = { ok: ['○', '1回で正解'], hint: ['△', 'ヒントや答え直しで正解'], ng: ['×', 'まちがい'], free: ['文', '記述'] }, MK = { a: '◎', b: '○', c: '△' };
-const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '書き順練習' };
+const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '漢字練習' };
 
 /** 子どもが書いた線。正しい画は黒、まちがえた画は赤 */
 function inkHtml(ink) {
