@@ -97,7 +97,7 @@ const COIN_CAP = 20;
 
 function newKid({ id, name, entry, color }) {
   return { id, name, entry, color, coins: 0, q: {}, units: {}, days: {}, kanji: {}, today: null,
-    settings: { ahead: {}, now: {}, coinCap: COIN_CAP, sound: true } };
+    settings: { ahead: {}, now: {}, coinCap: COIN_CAP, sound: true, battle: true } };
 }
 const unitState = (kid, uid) => kid.units[uid] ||= { level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] };
 const peekUnit = (kid, uid) => kid.units[uid] || { level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] };
@@ -107,7 +107,7 @@ const dayState = (kid, day) => kid.days[day] ||= { sec: 0, n: 0, ok: 0, coins: 0
  * 1問の結果を残す。result は 'ok'（ヒントなしで1回で正解）/ 'hint'（ヒントや答え直しで正解）/ 'ng'
  * 'ok' 以外は翌日にまた出す。返り値の up/down は難しさが変わった時に true
  */
-function record(kid, q, result, { now = new Date(), sec = 0, test = false } = {}) {
+function record(kid, q, result, { now = new Date(), sec = 0, test = false, coin = true } = {}) {
   const today = dayKey(now), out = { coin: 0, up: false, down: false };
   const rec = kid.q[q.key] ||= { n: 0, ok: 0 };
   const u = unitState(kid, q.unitId), d = dayState(kid, today), good = result === 'ok';
@@ -126,9 +126,11 @@ function record(kid, q, result, { now = new Date(), sec = 0, test = false } = {}
   }
   d.n++; if (good) d.ok++; d.sec += Math.round(sec);
   const s = d.sub[q.subject] ||= { n: 0, ok: 0 }; s.n++; if (good) s.ok++;
-  if (good && d.coins < kid.settings.coinCap) { d.coins++; kid.coins++; out.coin = 1; }
+  if (coin && good) out.coin = addCoins(kid, today, 1); // 11 より前の形の記録だけ。今はレッスンの終わりにもらう
   return out;
 }
+/** かしコインを足す。1日の上限まで。返り値は本当に入った枚数 */
+function addCoins(kid, day, n) { const d = dayState(kid, day), c = Math.max(0, Math.min(n, kid.settings.coinCap - d.coins)); d.coins += c; kid.coins += c; return c; }
 /** 今日までに出し直す問題の番号。古いものから */
 function dueKeys(kid, today) {
   return Object.entries(kid.q).filter(([, r]) => r.due && r.due <= today).sort((a, b) => a[1].due < b[1].due ? -1 : a[1].due > b[1].due ? 1 : 0).map(([k]) => k);
@@ -170,15 +172,90 @@ function weakUnits(kid, content) {
   return Object.entries(kid.units).map(([id, u]) => ({ unit: content.unit(id), n: u.n, rate: u.n ? u.ok / u.n : 1 })).filter(x => x.unit && x.n >= 5 && x.rate < .75).sort((a, b) => a.rate - b.rate);
 }
 
-return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, dayState, record, dueKeys, practiceSize, testGate, testResult, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
+return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, dayState, record, addCoins, dueKeys, practiceSize, testGate, testResult, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
+})();
+const mjs_core_hero_js = (() => {
+// ヒーローが育つ決まり。全部、記録（log.js）を当てはめた kid.hero から決まる。強くなるのは見た目と演出だけで、問題は変わらない。
+const { addDays } = mjs_core_dates_js;
+
+/** 教科の担当。コケマルは、まちがい直し・苦手の復習・ボス戦に来る */
+const HERO_OF = { sansu: 'gianote', kokugo: 'fuderia', rika: 'pitariku', shakai: 'chizuma', eigo: 'hello' };
+const HELPER = 'kokemaru', HEROES = [...Object.values(HERO_OF), HELPER];
+const heroFor = (subject, ctx) => ctx === 'review' || ctx === 'weak' ? HELPER : HERO_OF[subject] || HELPER;
+const teamFor = grade => grade <= 2 ? ['gianote', 'fuderia', HELPER] : HEROES;
+
+const LESSON_XP = 5, STAGE_LV = [1, 5, 10], PART_COST = [20, 40, 60];
+/** 経験値の合計 → { lv レベル, at 今のレベルに入ってからの分, need 次のレベルまでの全部 } */
+function levelOf(xp = 0) { let lv = 1, at = xp; while (at >= 10 + 5 * (lv - 1)) at -= 10 + 5 * (lv++ - 1); return { lv, at, need: 10 + 5 * (lv - 1) }; }
+const stageOf = lv => STAGE_LV.filter(n => lv >= n).length;
+const blank = () => ({ xp: {}, parts: {}, spent: 0, n: 0, goals: 0, wins: 0, run: { now: 0, goal: 5 }, days: { now: 0, goal: 3, last: null }, race: {} });
+const state = kid => kid.hero ||= blank();
+const peekHero = kid => kid.hero || blank();
+const heroInfo = (kid, id) => { const h = peekHero(kid), l = levelOf(h.xp[id]); return { id, ...l, stage: stageOf(l.lv), part: h.parts[id] || 0 }; };
+
+function addXp(kid, id, n, out) {
+  const h = state(kid), a = levelOf(h.xp[id]).lv, b = levelOf(h.xp[id] = (h.xp[id] || 0) + n).lv;
+  if (b > a) (out.hero ||= []).push({ id, lv: b, stage: stageOf(b), evolved: stageOf(b) > stageOf(a) });
+}
+const kingWin = (kid, out, kind, n) => { state(kid).wins++; (out.king ||= []).push({ kind, n }); };
+/** 王の「連続正解」の目あて：この14日の自分の一番より1つ上（5〜30）。昔の大きな記録にずっと届かない、ということがないように */
+const runGoal = (kid, day) => { let best = 0; for (let i = 0; i < 14; i++) best = Math.max(best, kid.days[addDays(day, -i)]?.run || 0); return Math.min(30, Math.max(5, best + 1)); };
+
+/** 1問：正解なら（ヒントの後でも）経験値1。連続正解と続いた日数も数える。テストの正誤は見せないので、連続正解には入れない */
+function heroAnswer(kid, e, day, out) {
+  const h = state(kid), D = h.days, R = h.run;
+  if (e.result !== 'ng') addXp(kid, heroFor(e.subject, e.ctx), 1, out);
+  if (D.last !== day) {
+    if (D.last === addDays(day, -1)) D.now++; else { if (D.now) D.goal = Math.min(30, Math.max(3, D.now + 1)); D.now = 1; }
+    D.last = day; if (D.now === D.goal) { kingWin(kid, out, 'days', D.now); D.goal += 3; }
+  }
+  if (e.ctx === 'test' || e.result === 'free') return;
+  if (e.result === 'ok') { R.now++; const d = kid.days[day]; d.run = Math.max(d.run || 0, R.now); if (R.now === R.goal) kingWin(kid, out, 'run', R.now); }
+  else { R.now = 0; R.goal = runGoal(kid, day); }
+}
+/** レッスンが1回終わった */
+function heroLesson(kid, les, out) {
+  const h = state(kid); h.n++; if (out.goal) h.goals++;
+  addXp(kid, heroFor(les.s, les.b), LESSON_XP, out); if (les.k === 'test') addXp(kid, HELPER, LESSON_XP, out);
+}
+/** 計算の勝負。1問あたりの秒（まちがいは10秒足す）で、この5回の自分の一番とくらべる */
+const raceTarget = (kid, grade) => { const l = peekHero(kid).race[grade]; return l?.length ? Math.min(...l) : null; };
+function heroRace(kid, { g, n, sec, miss }, out) {
+  const v = Math.round((sec + miss * 10) / n * 10) / 10, old = raceTarget(kid, g), h = state(kid); h.race[g] = [...(h.race[g] || []), v].slice(-5);
+  out.race = { v, old, win: old != null && v < old }; if (out.race.win) kingWin(kid, out, 'race', v);
+}
+/** 強化を買う。順番どおりで、足りる時だけ。同じものを2台で同時に買っても、後の方は無かったことになり、枚数もへらない */
+function heroBuy(kid, { hero, lv, cost }) {
+  const h = state(kid); if (lv !== (h.parts[hero] || 0) + 1 || lv > PART_COST.length || kid.coins < cost) return { void: true };
+  h.parts[hero] = lv; kid.coins -= cost; h.spent += cost; return { bought: hero };
+}
+const nextPart = (kid, id) => { const n = peekHero(kid).parts[id] || 0; return n < PART_COST.length ? { lv: n + 1, cost: PART_COST[n], ok: kid.coins >= PART_COST[n] } : null; };
+
+/** レッスンを終えた時のかしコイン。res = [1回で正解, ヒントか、1回まちがえた後に正解, 2回以上まちがえた後に正解, まちがい]
+ *  直せた分もほとんど同じに数える。4つから当てずっぽうに選ぶと、平均で半分ほど（2枚）になる */
+function lessonCoins([ok, fix, late, ng]) { const n = ok + fix + late + ng; if (!n) return 2; const r = (ok + fix * .8 + late * .2) / n; return r >= .75 ? 5 : r >= .65 ? 4 : r >= .35 ? 2 : 1; }
+
+/** チーム技：今月、その学年の教科のヒーローが全員1回以上戦ったら、ボス戦で使える */
+function teamReady(kid, subjects, day) { const ym = day.slice(0, 7), s = new Set(Object.entries(kid.days).filter(([k]) => k.startsWith(ym)).flatMap(([, d]) => (d.les || []).map(l => l.s))); return subjects.every(x => s.has(x)); }
+
+/* ---- 敵 ---- */
+const FOES = { sansu: ['kazu', 'katachi'], kokugo: ['moji', 'yomi'], rika: ['naze', 'fushigi'], shakai: ['doko', 'itsu'], eigo: ['abc', 'kiku'], other: ['wasure', 'ukkari'] };
+/** そのレッスンの敵。やった回数で決まるので、予告と同じ敵が、どの端末でも出る */
+const foeFor = (kid, les) => { if (les.k === 'test') return 'moyan'; const l = FOES[les.b === 'weak' ? 'other' : les.s] || FOES.other; return l[peekHero(kid).n % l.length]; };
+
+return { HERO_OF, HELPER, heroFor, teamFor, LESSON_XP, levelOf, stageOf, peekHero, heroInfo, heroAnswer, heroLesson, raceTarget, heroRace, heroBuy, nextPart, lessonCoins, teamReady, FOES, foeFor };
 })();
 const mjs_core_log_js = (() => {
 // 記録のもと。1つ1つのできごとを、消さずに足していく。今の状態（進み具合・コイン・間違い直しの日）は、これを順に当てはめれば作り直せる。
-//   type: kid 名前と学年 / set 設定 / start・end 学習の始まりと終わり（les があれば1回のレッスン。daily は前の形の「きょうの学習」） / lesson 説明 / answer 1問 / step 単元の区切り / test まとめテスト / write 書き順の練習 / mark 親の評価
-const { newKid, record, unitState, dayState, addTest, TEST_PASS } = mjs_core_progress_js;
+//   type: kid 名前と学年 / set 設定 / start・end 学習の始まりと終わり（les があれば1回のレッスン。daily は前の形の「きょうの学習」） / lesson 説明 / answer 1問 / step 単元の区切り / test まとめテスト / write 書き順の練習 / mark 親の評価 / buy ヒーローの強化
+//   cv:2 が付いた answer・end は、かしコインを「レッスンを終えた分」で数える（11 から）。付いていない前の記録は、前の決まり（正解1つで1枚）のまま
+const { newKid, record, unitState, dayState, addTest, addCoins, TEST_PASS } = mjs_core_progress_js;
+const { heroAnswer, heroLesson, heroRace, heroBuy, lessonCoins, HEROES } = mjs_core_hero_js;
 const { dayKey, addDays } = mjs_core_dates_js;
 
-const TYPES = ['kid', 'set', 'start', 'end', 'lesson', 'answer', 'step', 'test', 'write', 'mark'];
+const TYPES = ['kid', 'set', 'start', 'end', 'lesson', 'answer', 'step', 'test', 'write', 'mark', 'buy'];
+/** 記録の形の番号。種類や、validEvent が通すものを増やしたら1つ上げる。上がった時、端末は受け口を最初から読み直す（古い版の時に知らずに捨てた記録を取りもどすため。sync.js） */
+const FORMAT = 2;
 const LES = ['learn', 'drill', 'challenge', 'test', 'bonus'], GOAL_SEC = 600;
 const SUBS = ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'];
 /** レッスンの印 { k 種類, u 単元, s 教科, b ボーナスの中身, goal その日の目標 [回数, 10分をこえた時の回数] } */
@@ -191,15 +268,19 @@ function makeEvent(dev, kid, type, fields = {}, now = new Date()) {
   return { id: `${dev}-${now.getTime().toString(36)}-${(seq++ % 1296).toString(36)}-${r}`, dev, kid, type, at: now.toISOString(), ...fields };
 }
 const short = (v, n) => v == null || (typeof v === 'string' && v.length <= n);
+const count = (n, max = 1000) => Number.isInteger(n) && n >= 0 && n <= max;
+const okEnd = e => (e.cv == null || e.cv === 2) && (e.res == null || (Array.isArray(e.res) && e.res.length === 4 && e.res.every(n => count(n)))) && (e.race == null || (count(e.race.g, 6) && count(e.race.n, 50) && e.race.n > 0 && count(e.race.sec, 9999) && count(e.race.miss, 50)));
 /** 外から来た記録が、決まった形かどうか */
 function validEvent(e) {
   if (!e || typeof e !== 'object' || !/^[\w-]{8,80}$/.test(e.id) || !/^[\w-]{1,40}$/.test(e.dev) || !/^[\w-]{1,40}$/.test(e.kid) || !TYPES.includes(e.type) || typeof e.at !== 'string' || new Date(e.at).toJSON() !== e.at) return false;
   if (JSON.stringify(e).length > 40000) return false;
   switch (e.type) {
     case 'kid': return e.gone === true || (typeof e.name === 'string' && e.name.length <= 20 && Number.isInteger(e.entry) && ['sun', 'sky', 'pink', 'leaf'].includes(e.color));
-    case 'set': return typeof e.k === 'string' && /^(coinCap|sound|(ahead|now)\.(kokugo|sansu|rika|shakai|eigo))$/.test(e.k);
+    case 'set': return typeof e.k === 'string' && /^(coinCap|sound|battle|(ahead|now)\.(kokugo|sansu|rika|shakai|eigo))$/.test(e.k);
     case 'answer': return typeof e.key === 'string' && typeof e.unitId === 'string' && ['ok', 'hint', 'ng', 'free'].includes(e.result) && ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'].includes(e.subject) && !!e.q && typeof e.q.prompt === 'string' && short(e.said, 2000) && Number.isFinite(e.sec);
-    case 'start': case 'end': return okLes(e.les);
+    case 'start': return okLes(e.les);
+    case 'end': return okLes(e.les) && okEnd(e);
+    case 'buy': return HEROES.includes(e.hero) && count(e.lv, 9) && e.lv > 0 && count(e.cost, 999) && e.cost > 0;
     case 'test': return typeof e.unitId === 'string' && Number.isInteger(e.score) && Number.isInteger(e.total);
     case 'lesson': case 'step': return typeof e.unitId === 'string';
     case 'mark': return typeof e.ref === 'string' && e.who in PARENTS && ['a', 'b', 'c'].includes(e.mark) && short(e.text, 200);
@@ -213,16 +294,17 @@ const dayOf = e => dayKey(new Date(e.at));
 /** 月が変わって初めて進む時に、それまでの進みを残す（今月やった回数を数えるため） */
 function touch(kid, unitId, day) { const u = unitState(kid, unitId), ym = day.slice(0, 7); if (u.ym !== ym) { u.ym = ym; u.was = { les: { ...u.les }, extra: u.extra || 0, tests: u.tests.length }; } return u; }
 /** レッスンが1回終わった。返り値の path はマップが進んだこと、goal は今日の目標にちょうど届いたこと */
-function lessonEnd(kid, { k, u, s, b, goal: [max, min] }, day) {
+function lessonEnd(kid, { cv, res, les: { k, u, s, b, goal: [max, min] } }, day) {
   const d = dayState(kid, day), out = { lesson: k }; (d.les ||= []).push({ k, u, s, b });
   if (u) { const x = touch(kid, u, day); x.main = day; if (k !== 'test' && k !== 'bonus') { x.les ||= {}; x.les[k] = (x.les[k] || 0) + 1; } out.path = u; }
   if (!d.goal && (d.les.length >= max || (d.les.length >= min && d.sec >= GOAL_SEC))) { d.goal = d.les.length; d.done = true; out.goal = true; }
-  return out;
+  if (cv === 2) out.coin = addCoins(kid, day, lessonCoins(res || [0, 0, 0, 0]));
+  heroLesson(kid, { k, u, s, b }, out); return out;
 }
 /** 後から足すしくみ（演出・ランクなど）が使う合図。できごとと、当てはめた結果から決まるので、作り直しの時にも同じものが出る */
 function moments(e, out = {}) {
   const m = []; if (e.type === 'start' && e.les) m.push('lesson-start'); if (e.type === 'answer' && (e.result === 'ok' || e.result === 'hint')) m.push('correct');
-  if (e.type === 'test' && e.total && e.score >= e.total * TEST_PASS) m.push('test-pass'); if (out.lesson) m.push('lesson-end'); if (out.path) m.push('map'); if (out.goal) m.push('goal'); return m;
+  if (e.type === 'test' && e.total && e.score >= e.total * TEST_PASS) m.push('test-pass'); if (out.lesson) m.push('lesson-end'); if (out.path) m.push('map'); if (out.goal) m.push('goal'); if (out.hero) m.push('hero-up'); if (out.king) m.push('king-win'); return m;
 }
 
 /** 1つのできごとを、その子の状態に当てはめる。子の端末でも、作り直す時も、必ずここを通る */
@@ -232,7 +314,7 @@ function applyEvent(kid, e) {
     case 'kid': if (e.gone) kid.gone = true; else Object.assign(kid, { name: e.name, entry: e.entry, color: e.color }); return {};
     case 'set': { const [a, b] = e.k.split('.'); if (!b) kid.settings[a] = e.v; else if (e.v == null) delete kid.settings[a][b]; else kid.settings[a][b] = e.v; return {}; }
     case 'answer': {
-      const u = touch(kid, e.unitId, day), out = record(kid, { key: e.key, unitId: e.unitId, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test' });
+      const u = touch(kid, e.unitId, day), out = record(kid, { key: e.key, unitId: e.unitId, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test', coin: e.cv !== 2 }); heroAnswer(kid, e, day, out);
       if (e.ctx === 'calc') { const d = dayState(kid, day); d.calc = (d.calc || 0) + 1; }
       else if (e.ctx !== 'test' && kid.q[e.key].n === 1 && !e.les) u.extra = (u.extra || 0) + 1; // レッスンの外（前の形の学習・自由な練習）で初めて解いた問題も、マップの進みに数える
       if (e.seed) (kid.gen ||= {})[e.key.split('#')[0]] = (kid.gen[e.key.split('#')[0]] || 0) + 1; return out;
@@ -240,9 +322,10 @@ function applyEvent(kid, e) {
     case 'lesson': dayState(kid, day).sec += e.sec || 0; if (e.done) unitState(kid, e.unitId).lesson = true; return {};
     case 'step': unitState(kid, e.unitId).main = day; return {};
     case 'test': touch(kid, e.unitId, day); addTest(kid, e.unitId, e.score, e.total, now); return {};
-    case 'end': if (e.les) return e.done ? lessonEnd(kid, e.les, day) : {}; if (e.daily && e.done) dayState(kid, day).done = true; return {};
+    case 'end': if (e.les) return e.done ? lessonEnd(kid, e, day) : {}; if (e.race && e.done) { const out = {}; heroRace(kid, e.race, out); return out; } if (e.daily && e.done) dayState(kid, day).done = true; return {};
     case 'write': { const k = kid.kanji[e.ch] ||= { n: 0, ok: 0 }; k.n++; if (e.ok) k.ok++; k.last = day; dayState(kid, day).sec += e.sec || 0; return {}; }
     case 'mark': if (e.mark === 'c' && e.key) { const r = kid.q[e.key]; if (r) { r.box = 0; r.due = addDays(day, 1); } } return {};
+    case 'buy': return heroBuy(kid, e);
   }
   return {};
 }
@@ -274,13 +357,13 @@ async function openLog(backend) {
   };
 }
 
-return { TYPES, LES, PARENTS, makeEvent, validEvent, byTime, dayOf, moments, applyEvent, replay, kidIds, openLog };
+return { TYPES, FORMAT, LES, PARENTS, makeEvent, validEvent, byTime, dayOf, moments, applyEvent, replay, kidIds, openLog };
 })();
 const mjs_core_sync_js = (() => {
 // 端末どうしで記録をそろえる。外とのやりとりは transport に閉じこめてあり、差しかえられる。
 //   transport.push(events)  → Promise。同じ番号を2回送っても1つにまとまること（送った後に通信が切れると、もう一度送るため）
 //   transport.pull(cursor)  → Promise<{ events, cursor, more }>。cursor の後に「届いた順」で返す（できごとの時刻順ではない。遅れて届いた記録を取りこぼさないため）
-const { validEvent } = mjs_core_log_js;
+const { validEvent, FORMAT } = mjs_core_log_js;
 const BATCH = 100, BYTES = 150000;   // 1回に送る量の上限（件数と、おおよその文字数）
 /** 上限までの分だけ取り出す（1件だけは必ず入れる） */
 function slice(events, n = BATCH, bytes = BYTES) { const out = []; let b = 0; for (const e of events) { b += JSON.stringify(e).length; if (out.length && (out.length >= n || b > bytes)) break; out.push(e); } return out; }
@@ -290,6 +373,8 @@ function makeSync({ log, transport, onChange = () => {} }) {
   const alive = () => { if (stopped) throw new Error('止めました'); };
   async function once(got) {
     for (let l; (l = slice(log.unsent())).length;) { await transport.push(l); alive(); await log.markSent(l.map(e => e.id)); }
+    // 新しい版になって初めての時は、最初から読み直す。同じ番号は足されないので、重ならない
+    if (await log.getMeta('format') !== FORMAT) { await log.setMeta('cursor', null); await log.setMeta('format', FORMAT); }
     let cursor = await log.getMeta('cursor') ?? null;
     for (;;) { const r = await transport.pull(cursor); alive(); got.push(...log.add(r.events.filter(validEvent), true)); await log.flush(); if (log.error) throw log.error; cursor = r.cursor; await log.setMeta('cursor', cursor); if (!r.more) break; }
   }
@@ -697,9 +782,11 @@ const ICON = {
   star: I('<path d="M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900L3.500 9.700l5.900-.8z"/>'), gift: I('<path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C8 7 7 3 9.500 3S12 7 12 7c0 0 0-4 2.500-4S16 7 12 7"/>'), lock: I('<path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3"/>'), map: I('<path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14"/>'),
   flag: I('<path d="M6 21V4M6 5h11l-2.500 3.500L17 12H6"/>'), calc: I('<path d="M7 4v6M4 7h6M14 7h6M5 15l4 4M9 15l-4 4M14 15h6M14 19h6"/>'), del: I('<path d="M9 6h11v12H9l-6-6zM12 10l4 4M16 10l-4 4"/>'),
 };
+/** 画面の上の帯（もどるボタンと題） */
+function top(title) { return `<header class="bar"><button class="round" data-act="back" aria-label="もどる">${ICON.back}</button><h1>${title}</h1></header>`; }
 const coin = '<i class="coin" aria-hidden="true">か</i>';
 
-return { COLORS, mascot, ICON, coin };
+return { COLORS, mascot, ICON, top, coin };
 })();
 const mjs_core_strokes_js = (() => {
 // 書き順の判定。座標は KanjiVG の 109×109 のます。
@@ -1260,8 +1347,10 @@ function learnt(kid, content, today) {
   for (const s of subjectsFor(g)) { const now = monthRows(kid, content, s, today).map(r => r.unit), t = targetAbs(kid, s, today); now.forEach(u => ids.add(u.unitId)); for (const u of content.units) if (u.ready && u.subject === s && u.grade <= g && Math.min(...u.abs) <= t) ids.add(u.unitId); }
   return content.units.filter(u => ids.has(u.unitId)).map(u => content.unit(u.unitId));
 }
-function calcStep(kid, content, today, n) {
-  const gens = learnt(kid, content, today).flatMap(u => u.practice.filter(q => q.generator)); if (!gens.length) return null;
+/** 王との計算の勝負。時計の読み方は入れない */
+const raceStep = (kid, content, today = dayKey()) => calcStep(kid, content, today, 5, q => q.generator.name !== 'clock');
+function calcStep(kid, content, today, n, ok = () => true) {
+  const gens = learnt(kid, content, today).flatMap(u => u.practice.filter(q => q.generator && ok(q))); if (!gens.length) return null;
   const used = new Set(Object.keys(kid.q).filter(k => k.includes('#') && kid.q[k].last === today).map(k => content.question(k)?.prompt)), day = daysBetween('2026-01-01', today), made = kid.days[today]?.calc || 0, keys = [];
   for (let i = 0, seed = 1e6 + day * 500 + made * 3; keys.length < n && i < n * 20; i++, seed++) { const key = `${gens[(day + made + i) % gens.length].id}#${seed}`, p = content.question(key).prompt; if (kid.q[key] || used.has(p)) continue; used.add(p); keys.push(key); }
   return keys.length ? { kind: 'calc', keys, count: keys.length } : null;
@@ -1291,7 +1380,195 @@ function lessonMinutes(plan, content) {
   return Math.max(1, Math.round(plan.steps.slice(plan.i).reduce((t, s) => t + (s.kind === 'lesson' ? lessonSec(content.unit(s.unitId)) : (s.count - (s.done || 0)) * (s.want === 'challenge' ? 65 : SEC[s.kind])), 0) / 60));
 }
 
-return { goalFor, goalState, lessonSec, shape, unitDone, openKinds, monthMap, nodes, activeUnit, nextLesson, lessonFor, lessonMinutes };
+return { goalFor, goalState, lessonSec, shape, unitDone, openKinds, monthMap, nodes, activeUnit, nextLesson, lessonFor, raceStep, lessonMinutes };
+})();
+const mjs_core_story_js = (() => {
+// ヒーローと敵の名前・強化・おまけシーン。書き方は問題文と同じ（{漢字|かんじ}）。小1・小2は g1、ほかは g5 の方を出す。
+//   まちがいや、休んだことをからかう言葉は使わない。有名な作品の名前・決めぜりふは使わない
+const CAST = {
+  gianote: { n: 'ギアノート', stages: ['{試作機|しさくき}', '{完成|かんせい}スーツ', '{宇宙|うちゅう}用の{最終型|さいしゅうがた}'], low: ['しさくき', 'かんせいスーツ', 'うちゅうがた'], c: '#1f7fd6',
+    g1: 'すうじと はぐるまで たたかう はつめいか ロボ', g5: '数字と歯車で道具を作る、発明家のロボ', parts: [['ひかる はぐるま', '光る歯車'], ['2れん ジェット', '2連ジェット'], ['きんの すうじほう', '金の数字ほう']] },
+  fuderia: { n: 'フデリア', stages: ['見習い筆使い', '筆の名人', '大筆の{達人|たつじん}'], low: ['みならい', 'ふでの めいじん', 'おおふでの たつじん'], c: '#7b3fb5',
+    g1: 'おおきな ふでで かいた じが ほんものに なる', g5: '大筆で書いた字が本物になる、{不思議|ふしぎ}な{術|じゅつ}の使い手', parts: [['きんの ふで', '金の筆'], ['2れん すみの うず', '2連すみのうず'], ['ひかる だいもじ', '光る大文字']] },
+  pitariku: { n: 'ピタリク', stages: ['かけだし', '町のヒーロー', 'じ石の名手'], low: ['かけだし', 'まちの ヒーロー', 'じしゃくの めいしゅ'], c: '#d9581a',
+    g1: 'じしゃくの くつで かべを はしる', g5: 'じ石のくつでかべを走る、軽口の多い{若手|わかて}', parts: [['ひかる くつ', '光るくつ'], ['2れん じしゃく', '2連じ石'], ['いなずま グローブ', 'いなずまグローブ']] },
+  chizuma: { n: 'チズマ', stages: ['旅の始まり', '道を開く人', '大地のリーダー'], low: ['たびの はじまり', 'みちを ひらく ひと', 'だいちの リーダー'], c: '#8a6a1f',
+    g1: 'ちずの マントと らしんばんの バリア', g5: '{羅針盤|らしんばん}のバリアで仲間を守る、まっすぐなリーダー', parts: [['ひかる らしんばん', '光る{羅針盤|らしんばん}'], ['2まいの バリア', '2まいのバリア'], ['せかいの ちず', '世界の地図']] },
+  hello: { n: 'ハロービート', stages: ['路上の音楽家', 'ステージの主役', '世界の歌声'], low: ['みちの おんがくか', 'ステージの しゅやく', 'せかいの うたごえ'], c: '#d63d63',
+    g1: 'おとの なみを とりに して とばす', g5: '音の波を鳥にして飛ばす、ねらいうちの名手', parts: [['ひかる ヘッドホン', '光るヘッドホン'], ['2わの とり', '2羽の鳥'], ['にじの おんぷ', 'にじの音ぷ']] },
+  kokemaru: { n: 'コケマル', stages: ['やさしい岩', '花さく岩', '大地の守り手'], low: ['やさしい いわ', 'はなさく いわ', 'だいちの まもりて'], c: '#5d7d22',
+    g1: 'まちがいなおしと ボスせんで たすけに くる', g5: 'まちがい直しとボス戦で助けに来る、やさしい力持ち', parts: [['ひかる はな', '光る花'], ['2れん いわなげ', '2連岩投げ'], ['だいちの ひかり', '大地の光']] },
+  king: { n: 'ホウルガおう', high: 'ホウルガ王', c: '#7d2338' },
+  moyan: { n: 'ドクター・モヤン', c: '#5b3f8c' },
+};
+const FOE_NAME = { kazu: 'カズモヤ', katachi: 'カタチモヤ', moji: 'モジモヤ', yomi: 'ヨミモヤ', naze: 'ナゼモヤ', fushigi: 'フシギモヤ', doko: 'ドコドコモヤ', itsu: 'イツモヤ', abc: 'エービーモヤ', kiku: 'キクモヤ', wasure: 'ワスレモヤ', ukkari: 'ウッカリモヤ', moyan: 'ドクター・モヤン' };
+const FOE_MARK = { kazu: '1', katachi: '△', moji: 'あ', yomi: '本', naze: '?', fushigi: '!', doko: '〒', itsu: '時', abc: 'A', kiku: '♪', wasure: '…', ukkari: '×' };
+
+const g = 'gianote', f = 'fuderia', p = 'pitariku', c = 'chizuma', h = 'hello', k = 'kokemaru', o = 'king', m = 'moyan';
+/** 目標に届いた日の順に出る。小1の20話には、小1に来るヒーローだけが出る */
+const SCENES = { low: [
+  [[g, 'きょうの きりも はれたね！'], [f, 'そらが あおいと、じも きれいに かけるよ。'], [k, 'おなか すいたなあ。おにぎり、たべる？']],
+  [[k, 'ぼくの あたまの はな、また ふえたよ。'], [f, 'かわいい！ ぼうし みたいだね。'], [g, 'かぞえて みよう。いち、に、さん……10こ！']],
+  [[m, '……しつもんの ない せかいなら、だれも かなしく ならない。'], [f, 'だれの こえだろう？'], [k, 'すこし、さびしそうな こえだったね。']],
+  [[g, 'あたらしい どうぐを つくったよ！'], [k, 'これは なあに？'], [g, 'おにぎりを さんかくに する きかい！']],
+  [[f, '「そら」って かいたら、とりが きたよ。'], [k, 'じゃあ「まくら」って かいて。'], [f, 'もう ねる じかんだったね。']],
+  [[o, 'わたしは ホウルガおう。きみの きろくを みて いるぞ。'], [g, 'てきなの？ みかたなの？'], [o, 'どちらでも ない。きのうの きみに かって みせよ。']],
+  [[k, 'まちがえた もんだいは、ぼくが だいじに もって おくね。'], [f, 'あした もういちど やって みるんだね。'], [k, 'うん。いわは わすれないんだ。']],
+  [[g, 'ジェットで とんだら、くもに ぶつかった！'], [f, 'だいじょうぶ？'], [g, 'ふわふわ だったよ。もう 1かい いこうかな。']],
+  [[m, 'むかし、わたしも てを あげて きいた ことが ある。'], [m, 'でも……みんなに わらわれた。'], [k, 'そうか。それで きりを つくったんだね。']],
+  [[f, 'きいて わらわれたら、かなしいよね。'], [g, 'ぼくは しつもん だいすき。あたまの はぐるまが まわるから！'], [k, 'モヤンにも おしえて あげたいな。']],
+  [[o, 'チェスの こまが 1つ たりない。'], [k, 'ごめん。ぼくの せなかに のってた。'], [o, 'ふむ。よい ばしょを みつけた こまだ。']],
+  [[f, 'おおきな ふでを あらうのは たいへん。'], [g, 'まわる あらいきを つくったよ！'], [f, 'すごい！ ……でも、すみで まっくろだよ。']],
+  [[k, 'みんなで ひるねを しよう。'], [g, 'ロボも ねるの？'], [k, 'めを とじるだけで いいんだよ。すう、すう。']],
+  [[m, 'また きりが はれて いる……。'], [m, 'あの こは、わからなくても やめないのか。'], [f, 'モヤン、みて いて くれたんだね。']],
+  [[g, '10を つくると、けいさんが はやく なるよ。'], [k, 'ぼくは ゆびが 10ぽん。'], [f, 'わたしも！ みんな おなじだね。']],
+  [[o, 'はやさだけが つよさでは ない。'], [f, 'じゃあ、つよさって なに？'], [o, 'もういちど やって みる こと。それが いちばん つよい。']],
+  [[k, 'モヤンに おはなを あげて きたよ。'], [g, 'なんて いってた？'], [k, 'なにも。でも、すてないで もって いったよ。']],
+  [[f, '「ありがとう」って かいたら、あたたかい かぜが ふいたよ。'], [g, 'ことばって すごいね。'], [k, 'ぼくにも かいて！']],
+  [[m, '……ひとつだけ、きいても いいか。'], [f, 'もちろん！ なんでも きいて。'], [m, 'どうして きみたちは、わらわないんだ。']],
+  [[k, 'しつもんは、わらう ものじゃ ないからね。'], [g, 'いっしょに かんがえる ものだよ！'], [m, '……また くる。こんどは ノートを もって。']],
+], high: [
+  [[g, '本日のきり、すべて消えました。気温も{快調|かいちょう}です。'], [p, 'ロボなのに、うれしそうじゃん。'], [g, 'うれしい時は、歯車が3回多く回るのです。']],
+  [[c, 'みんな、けがはないか。'], [h, 'だいじょうぶ。でもコケマルがいない。'], [k, 'ここだよ。鳥が頭で休んでるから、動けないんだ。']],
+  [[m, '分からないことがあるから、人はきずつく。'], [m, 'ならば、{質問|しつもん}のない世界にすればいい。'], [f, '今の声……どこか、さびしそうだった。']],
+  [[p, 'かべを走ってたら、友達のなべがくっついてきた。'], [h, 'それ、じ石のくつのせいでしょ。'], [p, '中身はカレーだった。こぼしてないぜ。']],
+  [[o, 'われはホウルガ王。{記録|きろく}を集める者だ。'], [c, '{敵|てき}なのか？'], [o, 'どちらでもない。昨日の自分に{挑|いど}む者を、待っている。']],
+  [[f, '「風」と書いたら、本物の風がふいたの。'], [g, 'では「電気」と書いてください。{充電|じゅうでん}が切れそうです。'], [f, '字の勉強をしておいてよかった！']],
+  [[h, '海の向こうの友達に、Hello って言ってみた。'], [k, '何て返ってきた？'], [h, 'Hello！ 一言で、つながっちゃった。']],
+  [[p, 'なあチズマ、道にまよったことある？'], [c, 'ある。地図を持っていてもまよう。'], [c, 'だから、立ち止まって方角を見るんだ。']],
+  [[m, '昔、教室で手をあげた。「なぜですか」と。'], [m, '返ってきたのは、{笑|わら}い声だった。'], [k, 'モヤンは、もともと{質問|しつもん}が好きだったんだね。']],
+  [[g, 'きりの成分を調べました。98%が「分からない」です。'], [h, '残りの2%は？'], [g, '「でも、知りたい」でした。']],
+  [[o, 'ルークのこまが1つ足りぬ。'], [k, 'あ、ぼくの{背中|せなか}にのってた。'], [o, '……そこは良い場所だ。しばらく{預|あず}ける。']],
+  [[p, 'まちがえた問題って、見たくないよな。'], [k, 'ぼくが持っておくよ。軽くなったら、また{渡|わた}すね。'], [p, 'お前、本当に力持ちだな。']],
+  [[c, '川ぞいの古い地図を見つけた。'], [f, 'ここ、昔はぬまだったって書いてある。'], [c, '地名は、昔の人からの手紙なんだ。']],
+  [[h, 'ギアノート、歌ってみて。'], [g, 'ピ、ピポ、ピー。'], [h, 'いいね！ 次の曲に入れよう。']],
+  [[m, '何度きりを出しても、あの子は続ける。'], [m, '分からないのに、なぜ……。'], [f, 'モヤン、今のは{質問|しつもん}だよ。']],
+  [[o, '急ぐ者は多い。もう一度やる者は少ない。'], [p, 'オレ、もう一度やるのは{得意|とくい}だぜ。失敗が多いから。'], [o, 'それを強さとよぶのだ。']],
+  [[k, 'モヤンに花をとどけてきたよ。'], [c, '一人で行ったのか。何か言っていたか？'], [k, '何も。でも、本にはさんでくれた。']],
+  [[p, 'みんなのとっておきのわざ、名前を決めようぜ！'], [f, '長いと、言う間に終わっちゃうよ。'], [k, 'じゃあ「えい」で。']],
+  [[m, '一つだけ、聞いてもいいか。'], [c, 'もちろんだ。'], [m, 'なぜ、だれも{笑|わら}わない？']],
+  [[h, '分からないって言えるの、かっこいいもん。'], [g, '{質問|しつもん}は、発明の始まりです。'], [m, '……今度は、ノートを持って来る。']],
+] };
+/** 何回目の目標達成か（1から）で決まる。20回は同じ話が出ない */
+const sceneFor = (grade, goals) => { const l = SCENES[grade <= 2 ? 'low' : 'high']; return l[(Math.max(1, goals) - 1) % l.length]; };
+
+return { CAST, FOE_NAME, FOE_MARK, SCENES, sceneFor };
+})();
+const mjs_ui_battle_js = (() => {
+// たたかいの絵と、おまけシーン、ヒーローの画面。決まりは core/hero.js、名前とお話は core/story.js。
+//   人物の絵は app/art/*.webp（画像生成 AI の Higgsfield で作ったものを tools/art-cut.py で切りぬいた）。敵・光・わざは、ここの SVG
+const { app, emit, view, go, hear, L, low, $, acts, modal, today } = mjs_ui_app_js;
+const { ICON, coin, top } = mjs_ui_art_js;
+const { speak, canSpeak, soundState, play } = mjs_ui_sound_js;
+const { renderText, speechText } = mjs_core_text_js;
+const { heroInfo, heroFor, teamFor, teamReady, peekHero, nextPart, raceTarget, foeFor, PART_COST, STAGE_LV, HELPER, HERO_OF } = mjs_core_hero_js;
+const { CAST, FOE_NAME, FOE_MARK, sceneFor } = mjs_core_story_js;
+const { subjectsFor } = mjs_core_content_js;
+const { nextLesson, raceStep } = mjs_core_path_js;
+
+/** たたかいの演出を出すか（親の設定） */
+const fx = () => app.kid?.settings.battle !== false;
+const castName = id => L(CAST[id].n, CAST[id].high || CAST[id].n);
+const src = id => globalThis.__DATA__?.art?.[id] || `art/${id}.webp`;
+const heroPic = id => img(id);
+const img = id => `<img src="${src(id)}" alt="" draggable="false">`;
+
+/** レッスンの間に起きた、レベルアップと王への勝ち。合図（hear）で集める */
+const news = { hero: [], king: [], clear() { news.hero = []; news.king = []; } };
+hear.add((name, e, out) => { if (name === 'hero-up') news.hero.push(...out.hero); if (name === 'king-win') news.king.push(...out.king); });
+
+/* ---- 絵 ---- */
+const MOTIF = {
+  gianote: '<path d="M0-10v20M-10 0h20M-7-7L7 7M7-7L-7 7" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle r="6.500" fill="currentColor"/><circle r="2.600" fill="#fff"/>',
+  fuderia: '<path d="M-10 5C-7-9 6-11 10-3C5-6-1-4-2 1C-3 6 4 7 8 4C5 11-8 12-10 5z" fill="currentColor"/>',
+  pitariku: '<path d="M-8-9v9a8 8 0 0016 0v-9H3v9a3 3 0 01-6 0v-9z" fill="currentColor"/><path d="M-8-9h5v4h-5zM3-9h5v4H3z" fill="#fff"/>',
+  chizuma: '<path d="M0-10L9-5V5L0 10L-9 5V-5z" fill="currentColor"/><path d="M0-7L2.500 0L0 7L-2.500 0z" fill="#fff"/>',
+  hello: '<path d="M-3 6a3.500 3.500 0 11-2-3V-7L6-10V3a3.500 3.500 0 11-2-3V-5l-7 2z" fill="currentColor"/>',
+  kokemaru: `<g fill="currentColor">${[0, 72, 144, 216, 288].map(a => `<circle r="4.200" cy="-5.500" transform="rotate(${a})"/>`).join('')}</g><circle r="3" fill="#fff"/>`,
+};
+const ring = (id, n, r, size, tone = '') => Array.from({ length: n }, (_, i) => `<g transform="rotate(${360 / n * i}) translate(0 ${-r}) scale(${size})" ${tone && i % 2 ? `color="${tone}"` : ''}>${MOTIF[id]}</g>`).join('');
+/** 人物。進化の段と強化は、後ろの輪・光・前の飾りで見せる */
+function heroFig(id, { stage = 1, part = 0, flip = false } = {}) {
+  const r = MOTIF[id], back = !r ? '' : `<svg class="aura" viewBox="-100 -100 200 200" aria-hidden="true">${stage > 2 ? `<g class="rays" fill="#ffd34d">${Array.from({ length: 12 }, (_, i) => `<path d="M-5-52L0-98L5-52z" transform="rotate(${30 * i})"/>`).join('')}</g>` : ''}${stage > 1 ? `<circle r="70" class="disc"/><circle r="74" class="line"/><g class="turn">${ring(id, stage > 2 ? 10 : 6, 82, 1.15, stage > 2 ? '#e0a100' : '')}</g>` : part ? '<circle r="66" class="disc soft"/>' : ''}</svg>`;
+  const front = r && part ? `<svg class="deco" viewBox="0 0 100 100" aria-hidden="true">${[[84, 26], [16, 70], [88, 78]].slice(0, part).map(([x, y], i) => `<g transform="translate(${x} ${y}) scale(${.75 + i * .12})" class="tw" color="#f0b000">${r}</g>`).join('')}</svg>` : '';
+  return `<span class="hf st${stage} pt${part}${flip ? ' flip' : ''}" style="--hc:${CAST[id].c}">${back}${img(id)}${front}</span>`;
+}
+const FOG = { sansu: ['#8b7fd0', '#5d4fa8'], kokugo: ['#b07ac9', '#7d4699'], rika: ['#6f9fc4', '#3f6f97'], shakai: ['#a59168', '#74603a'], eigo: ['#c97a98', '#96486a'], other: ['#8fa07e', '#5f7050'] };
+const FOG_OF = { kazu: 'sansu', katachi: 'sansu', moji: 'kokugo', yomi: 'kokugo', naze: 'rika', fushigi: 'rika', doko: 'shakai', itsu: 'shakai', abc: 'eigo', kiku: 'eigo', wasure: 'other', ukkari: 'other', moyan: 'sansu' };
+/** 敵。きり（fog）がうすくなり、最後に晴れると、中から「ひらめきの子」が出てくる */
+function foeFig(id) {
+  const [a, b] = FOG[FOG_OF[id]], boss = id === 'moyan', odd = /katachi|yomi|fushigi|itsu|kiku|ukkari/.test(id);
+  const fog = `<g class="fog"><g fill="${b}"><circle cx="28" cy="66" r="20"/><circle cx="72" cy="66" r="20"/><circle cx="50" cy="${odd ? 38 : 34}" r="${odd ? 30 : 27}"/><path d="M12 72q8 18 16 8 8 16 18 4 8 14 18 0 10 10 24-12z"/>${odd ? '<path d="M26 22q-6-14 2-18 0 10 12 12zM74 22q6-14-2-18 0 10-12 12z"/>' : '<path d="M50 12q-12-12 4-14-4 8 8 12z"/>'}</g><g fill="${a}"><circle cx="32" cy="62" r="16"/><circle cx="68" cy="62" r="16"/><circle cx="50" cy="42" r="24"/></g>${boss ? '' : `<g class="eyes"><ellipse cx="40" cy="44" rx="6" ry="${odd ? 5 : 7.500}" fill="#fff"/><ellipse cx="60" cy="44" rx="6" ry="${odd ? 5 : 7.500}" fill="#fff"/><circle cx="39" cy="46" r="2.800" fill="#1d2b4f"/><circle cx="59" cy="46" r="2.800" fill="#1d2b4f"/></g><path d="M44 57q6 ${odd ? -5 : 5} 12 0" fill="none" stroke="#1d2b4f" stroke-width="2.600" stroke-linecap="round"/><circle cx="50" cy="77" r="12" fill="#fff" opacity=".92"/><text x="50" y="82.500" text-anchor="middle" font-size="16" font-weight="800" fill="${b}">${FOE_MARK[id]}</text>`}</g>`;
+  const kid = boss ? '' : `<g class="buddy"><g class="shine" stroke="#ffbe1a" stroke-width="5" stroke-linecap="round">${[0, 45, 90, 135, 180, 225, 270, 315].map(r => `<path d="M50 10v-7" transform="rotate(${r} 50 50)"/>`).join('')}</g><circle cx="50" cy="50" r="30" fill="#ffd84f" stroke="#e79b00" stroke-width="3"/><path d="M37 46q4-6 8 0M55 46q4-6 8 0" fill="none" stroke="#1d2b4f" stroke-width="3" stroke-linecap="round"/><path d="M42 56q8 11 16 0z" fill="#c2185b" stroke="#1d2b4f" stroke-width="2" stroke-linejoin="round"/><circle cx="33" cy="56" r="3.500" fill="#ff8f6b"/><circle cx="67" cy="56" r="3.500" fill="#ff8f6b"/></g>`;
+  return `<span class="ff${boss ? ' boss flip' : ''}">${boss ? img('moyan') : ''}<svg viewBox="0 -4 100 104" aria-hidden="true">${kid}${fog}<g class="shield"><path d="M50 0L92 24V72L50 98L8 72V24z" fill="#bfe6ff" opacity=".55"/><path d="M50 0L92 24V72L50 98L8 72V24z" fill="none" stroke="#3b8fc4" stroke-width="4"/></g></svg></span>`;
+}
+/**
+ * たたかいの1場面（1秒以内）。act: ready むかいあう / hit 攻撃 / guard 敵が身を守る / clear きりが晴れる / still 晴れた後
+ * hero は1人か、ならべる人の配列。from・to はきりのこさ（1〜0）
+ */
+function battle(kid, { hero, foe, act = 'ready', from = 1, to = from, big = false, name = '' }) {
+  const team = [].concat(hero), lead = heroInfo(kid, team[0]), shots = act === 'hit' || act === 'clear' ? team.length > 1 ? team : Array(lead.part > 1 ? 2 : 1).fill(team[0]) : [];
+  return `<div class="bt a-${act}${big ? ' big' : ''}${team.length > 1 ? ' team' : ''} pw${lead.part}" style="--m0:${from};--m1:${act === 'clear' || act === 'still' ? 0 : to}" role="img" aria-label="${name || `${team.map(castName).join('、')}と ${FOE_NAME[foe]}`}">
+    <span class="hs">${team.map(id => { const i = heroInfo(kid, id); return heroFig(id, { ...i, flip: id === 'pitariku' || id === 'chizuma' }); }).join('')}</span>${foeFig(foe)}
+    ${shots.map((id, i) => `<svg class="shot" viewBox="-12 -12 24 24" style="--i:${i};color:${lead.part ? '#f0a800' : CAST[id].c}" aria-hidden="true">${MOTIF[id]}</svg>`).join('')}${shots.length ? `<svg class="burst" viewBox="-50 -50 100 100" aria-hidden="true">${Array.from({ length: lead.part > 2 ? 16 : 8 }, (_, i) => `<path d="M0-18V-${i % 2 ? 34 : 44}" transform="rotate(${360 / (lead.part > 2 ? 16 : 8) * i})" stroke="${i % 2 ? '#ffd34d' : CAST[team[0]].c}" stroke-width="6" stroke-linecap="round"/>`).join('')}</svg>` : ''}</div>`;
+}
+/** ボス戦に来る人。チーム技がそろっていれば、その学年の全員 */
+const bossTeam = (kid, subject) => teamReady(kid, subjectsFor(app.grade), today()) ? teamFor(app.grade) : [heroFor(subject), HELPER];
+const isTeam = team => team.length > 2;
+const xpBar = i => `<span class="track xp" role="progressbar" aria-valuenow="${i.at}" aria-valuemax="${i.need}" aria-label="${L('けいけんち', '経験値')}"><i style="width:${i.at / i.need * 100}%"></i></span>`;
+const stageName = (id, s) => L(CAST[id].low[s - 1], renderText(CAST[id].stages[s - 1]));
+/** レッスンの終わりに出す、レベルのようす */
+function levelNews(kid, id) {
+  const i = heroInfo(kid, id), up = [...new Map(news.hero.map(u => [u.id, u])).values()], evo = news.hero.find(u => u.evolved);
+  return `<div class="lvrow"><b>${castName(id)}</b><span>Lv ${i.lv}</span>${xpBar(i)}</div>${up.length ? `<p class="lvup">${evo ? `${castName(evo.id)}${L('が しんか！', 'が進化！')} 「${stageName(evo.id, evo.stage)}」` : up.map(u => `${castName(u.id)} ${L('レベルアップ！', 'レベルアップ！')} Lv ${u.lv}`).join('<br>')}</p>` : ''}${kingNews()}`;
+}
+const kingLine = k => ({ run: L(`${k.n}もん れんぞく せいかい！ みごとだ。`, `${k.n}問連続正解！ 見事だ。`), days: L(`${k.n}にち つづいたな。みごとだ。`, `${k.n}日続いたな。見事だ。`), race: L('まえの じぶんを こえたな。みごとだ。', '前の自分をこえたな。見事だ。') }[k.kind]);
+const kingNews = () => news.king.length ? `<div class="kingsay">${img('king')}<p><b>${castName('king')}</b>「${kingLine(news.king.at(-1))}」</p></div>` : '';
+
+/* ---- おまけシーン ---- */
+const nextFoe = kid => { const n = nextLesson(kid, app.content); return n && FOE_NAME[foeFor(kid, n.les)] ? foeFor(kid, n.les) : null; };
+/** 今日の目標に届いた日の、2〜3コマの話と、次の敵の予告。いつでも飛ばせる */
+function omake(kid) {
+  const scene = sceneFor(app.grade, peekHero(kid).goals), foe = nextFoe(kid), n = scene.length + (foe ? 1 : 0); let i = 0;
+  const m = document.createElement('div'); m.className = 'modal omake'; document.body.append(m); const from = document.activeElement;
+  const close = () => { globalThis.speechSynthesis?.cancel(); m.remove(); removeEventListener('keydown', key); from?.focus?.(); }, key = e => { if (e.key === 'Escape') close(); }; addEventListener('keydown', key);
+  const show = () => {
+    const s = scene[i], who = s ? castName(s[0]) : L('じかい よこく', '次回予告'), text = s ? s[1] : L(`つぎは 「${FOE_NAME[foe]}」が でて きそうだよ！`, `次は「${FOE_NAME[foe]}」が出てきそうだ！`);
+    const talk = () => speak(`${s ? '' : 'じかい よこく。'}${speechText(text)}`, 'ja-JP', .95);
+    m.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="${L('おまけ シーン', 'おまけシーン')}"><p class="kicker">${L('おまけ シーン', 'おまけシーン')}　${i + 1} / ${n}</p><div class="koma${s ? '' : ' yokoku'}">${s ? CAST[s[0]].stages ? heroFig(s[0], heroInfo(kid, s[0])) : `<span class="hf">${img(s[0])}</span>` : foeFig(foe)}</div><div class="say" aria-live="polite"><b>${who}</b><p>${renderText(text)}</p></div><div class="btns">${i < n - 1 ? `<button class="btn" data-x>${L('とばす', '飛ばす')}</button>` : ''}${low() && canSpeak() ? `<button class="round read" data-r aria-label="よみあげる">${ICON.sound}</button>` : ''}<button class="btn main" data-n>${i < n - 1 ? L('つぎへ', '次へ') : L('おしまい', 'おしまい')}</button></div></div>`;
+    $(m, '[data-x]')?.addEventListener('click', close); $(m, '[data-r]')?.addEventListener('click', talk); const nx = $(m, '[data-n]'); nx.onclick = () => { if (++i < n) show(); else close(); }; nx.focus({ preventScroll: true });
+    if (low() && soundState.on) talk();
+  }; show();
+}
+const omakeCard = kid => fx() && peekHero(kid).goals ? `<button class="omk" data-omake><span class="pics">${img(sceneFor(app.grade, peekHero(kid).goals)[0][0])}</span><span><b>${L('おまけ シーンを みる', 'おまけシーンを見る')}</b><small>${L('すぐ おわるよ', 'すぐ終わるよ')}</small></span>${ICON.play}</button>` : '';
+
+/* ---- ホウルガ王 ---- */
+/** 王の挑戦。相手は、いつも自分の前の記録 */
+function kingCard(kid) {
+  const h = peekHero(kid), t = raceTarget(kid, app.grade), won = h.run.now >= h.run.goal, race = raceStep(kid, app.content);
+  return `<section class="card king"><div class="kh">${img('king')}<div><h2>${castName('king')}${L('の ちょうせん', 'の挑戦')}</h2><p>「${L('まえの きみを こえて みせよ。', '前の自分をこえてみせよ。')}」${h.wins ? `<span class="wins2">${L('かった かず', '勝った数')} ${h.wins}</span>` : ''}</p></div></div>
+    <ul class="plain"><li><span>${L(`${h.run.goal}もん れんぞくで せいかい`, `${h.run.goal}問連続で正解`)}</span><b>${won ? L('かった！', '勝った！') : `${L('いま', '今')} ${h.run.now}`}</b></li><li><span>${L(`${h.days.goal}にち つづける`, `${h.days.goal}日続ける`)}</span><b>${L('いま', '今')} ${h.days.now}</b></li></ul>
+    ${race ? `<button class="btn wide" data-act="race">${ICON.calc}${L('けいさん しょうぶ（5もん）', '計算勝負（5問）')}</button><p class="small">${t ? L(`まえの じぶんは 1もん ${t}びょう`, `自分の記録は1問 ${t}秒（まちがいは10秒足す）`) : L('まず じぶんの きろくを つくろう。', 'まず自分の記録を作ろう。まちがいは10秒足すよ。')}</p>` : ''}</section>`;
+}
+const racePlan = kid => { const s = raceStep(kid, app.content); return s && { free: true, race: true, date: today(), i: 0, steps: [{ ...s, done: 0, asked: [], res: [] }] }; };
+
+/* ---- ヒーローの画面 ---- */
+view('heroes', (el, { show } = {}) => {
+  const kid = app.kid, card = id => {
+    const i = heroInfo(kid, id), c = CAST[id], p = nextPart(kid, id), s = Object.keys(HERO_OF).find(s => HERO_OF[s] === id);
+    return `<section class="card hcard" data-h="${id}" style="--c:${c.c}"><div class="hpic">${show === id ? battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }) : heroFig(id, i)}</div><div class="hinf"><h2>${c.n}　<small>Lv ${i.lv}</small></h2><p class="stg">${[1, 2, 3].map(n => `<i class="${n <= i.stage ? 'on' : ''}">★</i>`).join('')} ${stageName(id, i.stage)}</p>${xpBar(i)}<p class="small">${i.stage < 3 ? L(`Lv ${STAGE_LV[i.stage]}で しんか`, `Lv ${STAGE_LV[i.stage]}で進化`) : L('さいごの すがた', '最終の姿')}</p><p>${L(c.g1, renderText(c.g5))}</p>
+      <ul class="partl">${c.parts.map((x, n) => `<li class="${n < i.part ? 'on' : ''}"><span>${n < i.part ? ICON.check : n + 1}</span>${L(x[0], renderText(x[1]))}${n < i.part ? '' : `<small>${coin}${PART_COST[n]}</small>`}</li>`).join('')}</ul>
+      <div class="btns"><button class="btn" data-act="try" data-id="${id}">${L('わざを みる', 'わざを見る')}</button>${p ? `<button class="btn main" data-act="buy" data-id="${id}" ${p.ok ? '' : 'disabled'}>${p.ok ? `${coin}${p.cost} ${L('で つよくする', 'で強化')}` : L(`あと ${p.cost - kid.coins}まい`, `あと${p.cost - kid.coins}枚`)}</button>` : `<b class="full">${L('ぜんぶ そろった！', '全部そろった！')}</b>`}</div></div></section>`;
+  };
+  el.innerHTML = `${top(L('ヒーロー', 'ヒーロー'))}<div class="page"><div class="hhead"><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span><p class="small">${L('コインは レッスンを おわると もらえるよ。つよくなると わざが はでに なるよ。もんだいは かわらないよ。', 'かしコインはレッスンを終えるともらえる。強くなるとわざが派手になる（問題は変わらない）。')}</p></div><div class="hgrid">${teamFor(app.grade).map(card).join('')}</div></div>`;
+  if (show) el.querySelector(`[data-h="${show}"]`)?.scrollIntoView({ block: 'center' });
+  acts(el, { back: () => go('home'), try: b => { const id = b.dataset.id; $(el, `[data-h="${id}"] .hpic`).innerHTML = battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }); play('ok'); },
+    buy: async b => { const id = b.dataset.id, p = nextPart(kid, id); if (!p?.ok) return; const x = CAST[id].parts[p.lv - 1];
+      if (!(await modal(`<div class="hpic">${heroFig(id, { ...heroInfo(kid, id), part: p.lv })}</div><h2>${L(`${x[0]}に する？`, `「${renderText(x[1])}」に強化する？`)}</h2><p>${coin} ${p.cost}${L('まい つかうよ。のこりは', '枚使います。残りは')} ${kid.coins - p.cost}${L('まい。', '枚。')}</p>`, [{ t: L('やめる', 'やめる'), v: false }, { t: L('する！', '強化する'), v: true, cls: 'main' }]))) return;
+      if (!nextPart(kid, id)?.ok || nextPart(kid, id).lv !== p.lv) return; emit(kid, 'buy', { hero: id, lv: p.lv, cost: p.cost }); play('done'); const y = scrollY; go('heroes', { show: id }).then(() => scrollTo(0, y)); } });
+});
+
+return { fx, castName, heroPic, news, heroFig, foeFig, battle, bossTeam, isTeam, levelNews, kingLine, kingNews, nextFoe, omake, omakeCard, kingCard, racePlan };
 })();
 const mjs_ui_play_js = (() => {
 // 学習を進める画面。1回のレッスン（plan.les がある）も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
@@ -1305,6 +1582,9 @@ const { TEST_PASS } = mjs_core_progress_js;
 const { pickNext } = mjs_core_plan_js;
 const { nextLesson, lessonFor, lessonMinutes, goalState } = mjs_core_path_js;
 const { SUBJECTS } = mjs_core_content_js;
+const { heroFor, foeFor } = mjs_core_hero_js;
+const { FOE_NAME } = mjs_core_story_js;
+const { fx, battle, foeFig, news, levelNews, kingLine, bossTeam, isTeam, omake, omakeCard, heroPic, castName } = mjs_ui_battle_js;
 
 const freePlan = (...steps) => ({ free: true, date: today(), i: 0, steps: steps.map(s => ({ done: 0, asked: [], res: [], ...s })) });
 /** レッスンの種類の名前と絵 */
@@ -1328,14 +1608,18 @@ const stepIntro = s => ({ review: L('まえに まちがえた もんだいだ�
 view('play', async (el, { plan, back, unit, kind }) => {
   const kid = app.kid; if (!plan) { plan = kid.today = unit ? lessonFor(kid, app.content, app.content.unit(unit), kind) : nextLesson(kid, app.content); save(); if (!plan) return go('home'); }
   const les = plan.les, sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), began = Date.now(), daily = false; await loadStrokes(); let ended = false;
-  const end = done => { if (ended) return {}; ended = true; if (done && les) plan.ended = true; return emit(kid, 'end', { sid, daily, les, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
+  /** 全部の答えの数 [1回で, ヒントか1回まちがえて, 2回以上まちがえて, まちがい]。途中でやめた前の分も入る */
+  const tally = () => { const r = plan.steps.flatMap(s => s.res), late = plan.steps.reduce((t, s) => t + (s.late || 0), 0), n = k => r.filter(x => x === k).length; return [n('ok') + n('free'), n('hint') - late, late, n('ng')]; };
+  const end = done => { if (ended) return {}; ended = true; if (done && les) plan.ended = true; return emit(kid, 'end', { sid, daily, les, cv: 2, res: tally(), race: plan.race && done && start.n ? { g: app.grade, n: start.n, sec: Math.min(9999, Math.round(start.sec)), miss: start.n - start.ok } : undefined, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
   emit(kid, 'start', { sid, daily, les, steps: plan.steps.map(s => ({ kind: s.kind, unitId: s.unitId, count: s.count })) });
-  const start = { coins: kid.coins, n: 0, ok: 0, ups: 0 }; let lastQ = null, cleanups = [], shown = 0, gone = false;
+  const start = { coins: kid.coins, n: 0, ok: 0, ups: 0, sec: 0 }, isTest = plan.steps.some(s => s.kind === 'test'), first = plan.steps.find(s => s.unitId), sub = les ? les.s : first && app.content.unit(first.unitId).subject, foe = foeFor(kid, les || { k: isTest ? 'test' : 'free', s: plan.race ? 'sansu' : sub }), lead = heroFor(sub || (plan.race ? 'sansu' : ''), les?.b), show = fx() && !plan.race && plan.steps.some(s => s.kind !== 'lesson'); news.clear();
+  /** きりのこさ。正解で攻撃するたびにうすくなり、レッスンの終わりに全部晴れる */
+  const mist = () => { const [a, b, c] = tally(), w = plan.steps.reduce((t, s) => t + (s.kind === 'lesson' ? 0 : s.count), 0); return 1 - .75 * Math.min(1, (a + b + c) / Math.max(1, w)); }; let lastQ = null, cleanups = [], shown = 0, gone = false;
   const clean = () => { cleanups.forEach(f => f()); cleanups = []; };
   const sec = max => Math.min(max, (Date.now() - shown) / 1000);
-  el.innerHTML = `<header class="ptop"><button class="round" data-act="quit" aria-label="${L('やめる', 'やめる')}">${ICON.close}</button><div class="pbar" role="progressbar" aria-label="${L('すすみぐあい', '進み具合')}"><i></i></div><span class="purse">${coin}<b></b></span></header><main class="stage"></main>`;
+  el.innerHTML = `<header class="ptop"><button class="round" data-act="quit" aria-label="${L('やめる', 'やめる')}">${ICON.close}</button><div class="pbar" role="progressbar" aria-label="${L('すすみぐあい', '進み具合')}"><i></i></div>${show && !isTest ? `<span class="foe" aria-hidden="true">${foeFig(foe)}</span>` : ''}<span class="purse">${coin}<b></b></span></header><main class="stage"></main>`;
   const stage = $(el, '.stage');
-  const bar = () => { const w = plan.steps.reduce((t, s) => t + s.count, 0), d = plan.steps.reduce((t, s, i) => t + (i < plan.i ? s.count : i === plan.i ? Math.min(s.done, s.count) : 0), 0); $(el, '.pbar i').style.width = `${w ? d / w * 100 : 0}%`; $(el, '.purse b').textContent = kid.coins; };
+  const bar = () => { const w = plan.steps.reduce((t, s) => t + s.count, 0), d = plan.steps.reduce((t, s, i) => t + (i < plan.i ? s.count : i === plan.i ? Math.min(s.done, s.count) : 0), 0); $(el, '.pbar i').style.width = `${w ? d / w * 100 : 0}%`; $(el, '.purse b').textContent = kid.coins; $(el, '.foe')?.style.setProperty('--m1', mist()); };
   const onExit = back || (() => go('home'));
   acts(el, { quit: async () => { if (await modal(`${mascot('think', kid.color)}<h2>${L('ここで やめる？', 'ここでやめる？')}</h2><p>${plan.free ? L('といた ところまで のこるよ。', '解いたところまで残ります。') : L('つづきから また できるよ。', '続きからまたできます。')}</p>`, [{ t: L('つづける', '続ける'), v: false, cls: 'main' }, { t: L('やめる', 'やめる'), v: true }])) onExit(); } });
 
@@ -1345,12 +1629,14 @@ view('play', async (el, { plan, back, unit, kind }) => {
     if (s.done > 0) return next();
     if (les) return plan.i || s.card ? next() : lessonIntro();
     const c = stepColor(s), u = s.unitId && app.content.unit(s.unitId);
-    stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${c.i}</span>${u ? `<p class="kicker">${L(SUBJECTS[u.subject].g, SUBJECTS[u.subject].n)}</p>` : ''}<h1>${renderText(stepName(s))}</h1><p>${stepIntro(s)}</p>${mascot(s.kind === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${s.kind === 'lesson' ? L('せつめいを よむ', '説明を読む') : L('はじめる', '始める')}</button></div>`;
+    stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${c.i}</span>${plan.race ? `<p class="kicker">${L('ホウルガおうの ちょうせん', 'ホウルガ王の挑戦')}</p>` : ''}${u ? `<p class="kicker">${L(SUBJECTS[u.subject].g, SUBJECTS[u.subject].n)}</p>` : ''}<h1>${renderText(stepName(s))}</h1><p>${plan.race ? L('はやく、ただしく とこう。せつめいを よむ じかんは はからないよ。', '速く、正しく解こう。まちがいは10秒足すよ。解説を読む時間は計らない。') : stepIntro(s)}</p>${plan.race && fx() ? `<div class="kingpic">${heroPic('king')}</div>` : show ? opening() : mascot(s.kind === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${s.kind === 'lesson' ? L('せつめいを よむ', '説明を読む') : L('はじめる', '始める')}</button></div>`;
     $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
   }
+  /** 始まりの場面。まとめテストはボス戦 */
+  const opening = () => { const team = isTest ? bossTeam(kid, sub) : lead; return `${battle(kid, { hero: team, foe, from: mist(), big: true })}<p class="foename">${isTest ? isTeam(team) ? L('ボスせん！ みんなが あつまった。チームわざが つかえるよ！', 'ボス戦！ 全員集合。チーム技が使えるぞ！') : L(`ボスせん！ ${castName('kokemaru')}も きてくれたよ。`, `ボス戦！ ${castName('kokemaru')}も来てくれた。`) : L(`${FOE_NAME[foe]}が あらわれた！`, `${FOE_NAME[foe]}が現れた！`)}</p>`; };
   function lessonIntro() {
     const c = lessonColor(les), [name, icon] = LESSON[les.k], part = s => ({ review: `${stepName(s)} ${s.count}${L('もん', '問')}`, lesson: L('せつめい', '説明'), unit: `${L('もんだい', '問題')} ${s.count}${L('もん', '問')}`, test: `${s.count}${L('もん', '問')}` }[s.kind] || `${stepName(s)} ${s.count}${L('もん', '問')}`);
-    stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul><p>${les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${coinNote()}${mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
+    stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul><p>${les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${coinNote()}${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
     $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
   }
   function endStep() {
@@ -1369,9 +1655,9 @@ view('play', async (el, { plan, back, unit, kind }) => {
     lastQ = q; ask(q, s);
   }
   function done(q, s, result, extra = {}) {
-    s.asked.push(q.key); s.res.push(extra.free ? 'free' : result); (s.said ||= []).push(extra.said || ''); s.done = s.asked.length; start.n++;
+    s.asked.push(q.key); s.res.push(extra.free ? 'free' : result); if (result === 'hint' && extra.wrong?.length > 1) s.late = (s.late || 0) + 1; start.sec += sec(150); (s.said ||= []).push(extra.said || ''); s.done = s.asked.length; start.n++;
     const c = q.type === 'choice' || q.type === 'listen' ? q.choices.map(choiceText) : q.type === 'multi' ? q.choices.map(choiceText) : undefined;
-    const out = emit(kid, 'answer', { sid, les: les ? 1 : undefined, ctx: s.kind, seed: q.key.includes('#') && s.kind === 'unit' ? 1 : undefined, key: q.key, ver: q.ver, unitId: q.unitId, subject: q.subject, grade: q.grade, level: q.level || 1, qtype: q.type,
+    const out = emit(kid, 'answer', { sid, cv: 2, les: les ? 1 : undefined, ctx: s.kind, seed: q.key.includes('#') && s.kind === 'unit' ? 1 : undefined, key: q.key, ver: q.ver, unitId: q.unitId, subject: q.subject, grade: q.grade, level: q.level || 1, qtype: q.type,
       q: { prompt: q.prompt, choices: c, speech: q.speech, answer: answerText(q), explain: q.explain, points: q.points, passage: q.passageId, svg: q.svg || q.choices?.some(c => c.svg) ? 1 : undefined },
       said: extra.said, pick: extra.pick, ink: extra.ink, wrong: extra.wrong?.length ? extra.wrong : undefined, hints: extra.hints || 0, demo: extra.demo || undefined, result: extra.free ? 'free' : result, sec: Math.round(sec(q.type === 'free' ? 600 : 150)), nth: (kid.q[q.key]?.n || 0) + 1 });
     if (result === 'ok') start.ok++; if (out.up) start.ups++; bar(); return out;
@@ -1435,37 +1721,43 @@ view('play', async (el, { plan, back, unit, kind }) => {
     function finishTestQ(result, v) { done(q, s, result, trace(v)); play('stroke'); next(); }
     function finishQ(result, v, isFree = false) {
       if (isFree && test) { done(q, s, 'ok', { ...trace(v), free: true }); return next(); }
-      const out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng'; $(stage, '.foot').remove(); play(good ? 'ok' : 'ng');
+      const before = mist(), out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng'; $(stage, '.foot').remove(); play(good ? 'ok' : 'ng');
       const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
       const ans = isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
       const sh = document.createElement('div'); sh.className = `sheet ${isFree || result === 'ok' ? 'ok' : result}`; sh.setAttribute('role', 'status');
-      sh.innerHTML = `<div class="in"><div class="shead">${mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}</div>${out.coin ? `<span class="got">${coin}＋1</span>` : result === 'ok' && !isFree && coinFull() ? `<span class="got full">${coin}${L('いっぱい', '上限')}</span>` : ''}</div><div class="sbody">${q.type === 'listen' ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
+      sh.innerHTML = `<div class="in"><div class="shead${show ? ' fight' : ''}">${show ? battle(kid, { hero: heroFor(q.subject, s.kind), foe, act: good ? 'hit' : 'guard', from: before, to: mist() }) : mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}${fx() && out.king ? `<p class="up">${castName('king')}「${kingLine(out.king[0])}」</p>` : ''}</div></div><div class="sbody">${q.type === 'listen' ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
       el.append(sh); stage.style.paddingBottom = sh.offsetHeight + 24 + 'px';
       const nb = $(sh, '[data-next]'); nb.focus({ preventScroll: true }); nb.onclick = () => { sh.remove(); stage.style.paddingBottom = ''; next(); };
     }
   }
   function testResult(s, score, total) {
     clean(); const pass = score >= total * TEST_PASS; play(pass ? 'done' : 'ok');
-    stage.innerHTML = `<div class="center">${mascot(pass ? 'cheer' : 'smile', kid.color)}<p class="kicker">${L('まとめテスト', 'まとめテスト')}</p><div class="score"><b>${score}</b> / ${total}</div><p>${pass ? L('ごうかく！ この たんげんは クリア！', '合格！ この単元はクリア！') : L('まちがえた もんだいは あした また でるよ。', 'まちがえた問題は明日また出ます。直してからもう一度受けよう。')}</p></div>
+    stage.innerHTML = `<div class="center">${show ? battle(kid, { hero: bossTeam(kid, sub), foe, act: pass ? 'clear' : 'hit', from: 1, to: 1 - .7 * score / Math.max(1, total), big: true }) : mascot(pass ? 'cheer' : 'smile', kid.color)}${show ? `<p class="foename">${pass ? L('モヤンの きりが はれた！', 'モヤンのきりが晴れた！') : score ? L('きりが うすく なったよ。また いっしょに たたかおう。', 'きりがうすくなった。また、いっしょに戦おう。') : L('また いっしょに たたかおう。', 'また、いっしょに戦おう。')}</p>` : ''}<p class="kicker">${L('まとめテスト', 'まとめテスト')}</p><div class="score"><b>${score}</b> / ${total}</div><p>${pass ? L('ごうかく！ この たんげんは クリア！', '合格！ この単元はクリア！') : L('まちがえた もんだいは あした また でるよ。', 'まちがえた問題は明日また出ます。直してからもう一度受けよう。')}</p></div>
       <h2>${L('こたえあわせ', '答え合わせ')}</h2><ol class="review">${s.asked.map((k, i) => { const q = app.content.question(k); if (!q) return ''; const r = s.res[i]; return `<li class="${r}"><span class="rm">${r === 'ok' ? '○' : r === 'free' ? '—' : '×'}</span><div><p>${renderText(q.prompt)}</p>${r === 'ng' && s.said?.[i] ? `<p class="small">${L('きみの こたえ', '自分の答え')}：${renderText(s.said?.[i] || '')}</p>` : ''}<p><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>${r === 'ng' ? `<p class="ex">${renderText(q.explain || '')}</p>` : ''}</div></li>`; }).join('')}</ol><div class="foot"><button class="btn main big" data-n>${L('つぎへ', '次へ')}</button></div>`;
     $(stage, '[data-n]').onclick = () => { s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
   }
   function finish() {
-    clean(); bar(); const { goal } = end(true); play('done'); if (les) { save(); return lessonFinish(goal); }
-    const got = kid.coins - start.coins;
-    stage.innerHTML = `<div class="center finish">${confetti()}${mascot('cheer', kid.color)}<h1>おつかれさま！</h1>
-      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('レベルアップ', 'レベルアップ')}</span></div>` : ''}</div>
+    clean(); bar(); const { goal, race } = end(true); play('done'); if (les) { save(); return lessonFinish(goal); }
+    if (plan.race) return raceFinish(race);
+    stage.innerHTML = `<div class="center finish">${confetti()}${show ? battle(kid, { hero: lead, foe, act: isTest ? 'ready' : 'clear', from: isTest ? .4 : mist(), big: true }) + levelNews(kid, lead) : mascot('cheer', kid.color)}<h1>おつかれさま！</h1>
+      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>
       <button class="btn main big" data-h>${L('もどる', 'もどる')}</button></div>`;
     $(stage, '[data-h]').onclick = onExit;
+  }
+  /** 王との計算の勝負の終わり。負けても、からかわない */
+  function raceFinish(r) {
+    const king = r.old == null ? L('きみの きろくだ。つぎは これを こえて みせよ。', 'これが君の記録だ。次は、これをこえてみせよ。') : r.win ? kingLine({ kind: 'race' }) : L('よい しょうぶだった。また いつでも くるがよい。', '良い勝負だった。いつでも来るがよい。');
+    stage.innerHTML = `<div class="center finish">${r.win ? confetti() : ''}${fx() ? `<div class="kingpic">${heroPic('king')}</div>` : mascot('cheer', kid.color)}<h1>${r.win ? L('かった！', '勝った！') : L('しょうぶ おわり！', '勝負終わり！')}</h1><p class="lead">${castName('king')}「${king}」</p><div class="sums"><div><b>${r.v}</b><span>${L('1もんの びょう', '1問の秒数')}</span></div>${r.old != null ? `<div><b>${r.old}</b><span>${L('まえの じぶん', '前の自分')}</span></div>` : ''}<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div></div><button class="btn main big" data-h>${L('もどる', 'もどる')}</button></div>`;
+    $(stage, '[data-h]').onclick = onExit; scrollTo(0, 0);
   }
   /** レッスンの終わり。goal はちょうど今日の目標に届いた時 */
   function lessonFinish(goal) {
     const g = goalState(kid, today(), app.grade), got = kid.coins - start.coins, early = goal && g.n < g.max;
-    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal ? `<span class="goalflag">${ICON.flag}</span>` : ''}${mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}
+    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? battle(kid, { hero: lead, foe, act: isTest ? 'ready' : 'clear', from: isTest ? .4 : mist(), big: true }) : mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}
       <p class="lead">${goal ? early ? L('10ぷん がんばったね！ ここで おしまいで いいよ。', '10分がんばったから、ここで達成！ 終わりにしていいよ。') : L('ここで おしまいで いいよ。やりたい ひとは もう1かい！', 'ここで終わりにしていいよ。やりたい人は、もう1回！') : g.reached ? L('もくひょうの あとも がんばったね！', '目標のあとも、がんばったね！') : L(`もくひょうまで あと ${g.left}かい。`, `目標まであと${g.left}回。`)}</p>
-      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('レベルアップ', 'レベルアップ')}</span></div>` : ''}</div>${coinNote()}
+      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>${show ? levelNews(kid, lead) : ''}${goal ? omakeCard(kid) : ''}${coinNote()}
       </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${g.reached ? L('もう1かい', 'もう1回') : L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
-    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); scrollTo(0, 0);
+    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); $(stage, '[data-omake]')?.addEventListener('click', () => omake(kid)); scrollTo(0, 0);
   }
   el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) speak(b.dataset.say, b.closest('[lang^=ja]') ? 'ja-JP' : 'en-US', .85); });
   intro();
@@ -1492,7 +1784,10 @@ return { freePlan, LESSON, bonusName, lessonColor, lessonTitle, halfway, goalDot
 const mjs_ui_home_js = (() => {
 // 子どもの選択、ホーム、教科と単元、漢字の練習。
 const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadStrokes, today, toast } = mjs_ui_app_js;
-const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
+const { mascot, ICON, coin, COLORS, top } = mjs_ui_art_js;
+const { fx, battle, kingCard, omake, omakeCard, racePlan, heroPic } = mjs_ui_battle_js;
+const { foeFor, heroFor, heroInfo, teamFor } = mjs_core_hero_js;
+const { CAST, FOE_NAME } = mjs_core_story_js;
 const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { renderText, esc } = mjs_core_text_js;
 const { nextLesson, lessonMinutes, goalState, monthMap, activeUnit } = mjs_core_path_js;
@@ -1507,22 +1802,23 @@ view('who', el => {
   acts(el, { pick: async b => { await loadKid(store.state.kids.find(k => k.id === b.dataset.id)); go('home'); }, parent: () => go('pin') });
 });
 
-function top(title) { return `<header class="bar"><button class="round" data-act="back" aria-label="もどる">${ICON.back}</button><h1>${title}</h1></header>`; }
 view('home', el => {
   const kid = app.kid, half = halfway(), plan = half || nextLesson(kid, app.content), g = goalState(kid, today(), app.grade), map = monthMap(kid, app.content, today());
   const mon = (parseDay(today()).getDay() + 6) % 7, week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - mon));
   const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !seen.has(e.id));
   const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: activeUnit(kid, app.content, s, today()) }));
   el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span></header>
-  <div class="page homegrid"><section class="today${g.reached ? ' reached' : ''}"><div class="thead"><div><h1>${g.reached ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('きょうの がくしゅう', '今日の学習')}</h1><p>${!plan ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : g.reached ? L('おしまいで いいよ。もっと やっても いいよ。', '終わりにしてOK。もっとやってもいいよ。') : L(`もくひょうまで あと ${g.left}かい`, `目標まであと${g.left}回`)}</p></div>${mascot(g.reached ? 'cheer' : 'smile', kid.color)}</div>
+  <div class="page homegrid"><section class="today${g.reached ? ' reached' : ''}"><div class="thead"><div><h1>${g.reached ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('きょうの がくしゅう', '今日の学習')}</h1><p>${!plan ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : g.reached ? L('おしまいで いいよ。もっと やっても いいよ。', '終わりにしてOK。もっとやってもいいよ。') : L(`もくひょうまで あと ${g.left}かい`, `目標まであと${g.left}回`)}</p></div>${fx() && plan ? '' : mascot(g.reached ? 'cheer' : 'smile', kid.color)}</div>
+    ${fx() && plan ? `${battle(kid, { hero: heroFor(plan.les.s, plan.les.b), foe: foeFor(kid, plan.les) })}<p class="foename">${L(`あいては ${FOE_NAME[foeFor(kid, plan.les)]}`, `相手は ${FOE_NAME[foeFor(kid, plan.les)]}`)}</p>` : ''}
     ${plan ? `${goalDots(g)}<div class="nextl" style="--c:${lessonColor(plan.les).c};--s:${lessonColor(plan.les).soft}"><span class="node">${LESSON[plan.les.k][1]}</span><span class="tl"><small>${plan.les.s ? `${L(SUBJECTS[plan.les.s].g, SUBJECTS[plan.les.s].n)}　` : ''}${LESSON[plan.les.k][0]}</small><b>${lessonTitle(plan.les)}</b><small class="mn">${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}</small></span></div>
-    <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : g.reached ? L('もう1かい', 'もう1回') : L('はじめる', '始める')}</button>${coinNote()}` : ''}
+    <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : g.reached ? L('もう1かい', 'もう1回') : L('はじめる', '始める')}</button>${coinNote()}` : ''}${g.reached ? omakeCard(kid) : ''}
     ${map.subs.length ? `<button class="mapbtn" data-act="map">${ICON.map}<span><b>${map.month}${L('がつの マップ', '月のマップ')}</b><small>${map.left ? L(`こんげつは あと ${map.left}かい`, `今月はあと${map.left}回`) : L('こんげつの ぶんは ぜんぶ おわったよ！', '今月の分は全部終わったよ！')}</small><span class="track"><i style="width:${map.total ? map.n / map.total * 100 : 100}%"></i></span></span></button>` : ''}
     <ul class="week" aria-label="${L('こんしゅう', '今週')}">${week.map((k, i) => `<li class="${kid.days[k]?.done ? 'st' : kid.days[k]?.n ? 'half' : ''}${i === mon ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${kid.days[k]?.done ? ICON.check : ''}</i></li>`).join('')}</ul></section>
-  <section class="side">${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
+  <section class="side"><button class="card heroes" data-act="heroes"><span class="pics">${teamFor(app.grade).slice(0, 3).map(id => `<i style="--c:${CAST[id].c}">${heroPic(id)}</i>`).join('')}</span><span><b>${L('ヒーローを そだてる', 'ヒーローを育てる')}</b><small>${L(`${CAST[teamFor(app.grade)[0]].n} Lv ${heroInfo(kid, teamFor(app.grade)[0]).lv}`, `Lv ${Math.max(...teamFor(app.grade).map(id => heroInfo(kid, id).lv))}まで育ったよ`)}</small></span></button>${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
     <h2>${L('じゆうに やる', '自由にやる')}</h2><div class="subs">${subs.map(({ s, m, list, u }) => { const p = list.length ? list.reduce((t, x) => t + unitProgress(kid, app.content.unit(x.unitId)), 0) / list.length : 0; return `<button class="sub" data-act="sub" data-s="${s}" ${list.length ? '' : 'disabled'} style="--c:${m.c};--s:${m.soft}"><span class="sic">${m.i}</span><span class="st"><b>${L(m.g, m.n)}</b><small>${u ? renderText(u.title) : L('じゅんびちゅう', '準備中')}</small><span class="track"><i style="width:${Math.round(p * 100)}%"></i></span></span></button>`; }).join('')}
-    <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div></section></div>`;
-  acts(el, { who: () => go('who'), start: () => go('play', half ? { plan: half } : {}), map: () => go('map'), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters') });
+    <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div>${fx() ? kingCard(kid) : ''}</section></div>`;
+  el.querySelector('[data-omake]')?.addEventListener('click', () => omake(kid));
+  acts(el, { heroes: () => go('heroes'), race: () => { const p = racePlan(kid); if (p) go('play', { plan: p }); }, who: () => go('who'), start: () => go('play', half ? { plan: half } : {}), map: () => go('map'), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters') });
 });
 view('letters', el => {
   const kid = app.kid, marks = book.log.events(kid.id).filter(e => e.type === 'mark'), list = marks.slice(-20).reverse().map(m => ({ m, a: book.log.get(m.ref) })).filter(x => x.a);
@@ -1558,16 +1854,15 @@ view('write', async (el, { c, set, list }) => {
   return () => w?.stop();
 });
 
-return { top };
+return {  };
 })();
 const mjs_ui_map_js = (() => {
 // 今月のマップ：今月の単元のレッスンをならべて見せる。丸を押すと、そのレッスンを始める。
 const { app, view, go, L, acts, today } = mjs_ui_app_js;
-const { mascot, ICON } = mjs_ui_art_js;
+const { mascot, ICON, top } = mjs_ui_art_js;
 const { SUBJECTS } = mjs_core_content_js;
 const { renderText } = mjs_core_text_js;
 const { monthMap, nodes } = mjs_core_path_js;
-const { top } = mjs_ui_home_js;
 const { LESSON } = mjs_ui_play_js;
 
 const ST = { done: ['おわった', '終わった'], open: ['できる', 'できる'], lock: ['まだ', 'まだ'] };
@@ -1734,7 +2029,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     pane.innerHTML = `<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><p>レッスン <b>${times(d) || '0回'}</b>${gs.reached ? '' : `・目標まであと${gs.left}回`}</p><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
       <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><p>レッスン <b>${w.les}回</b></p><ul class="week">${week.map((k, i) => `<li class="${{ goal: 'st', done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${/goal|done/.test(dayStatus(rep, k)) ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
       <div class="card"><h2>${map.month}月の進み具合</h2><p><b>${map.n}</b> / ${map.total}回　${map.left ? `あと${map.left}回` : '今月の分は全部終わりました（続きはボーナス）'}</p>${map.subs.map(x => `<div class="prow"><span>${SUBJECTS[x.s].n}</span><span class="track"><i style="width:${x.total ? x.n / x.total * 100 : 100}%;background:${SUBJECTS[x.s].c}"></i></span><b>${x.n}</b><small>/ ${x.total}回</small></div>`).join('')}<p class="small">回数は、今月の単元の問題の数から決まります。1回は3〜5分の見こみです（計算の値で、子どもで測ったものではありません）。</p></div>
-      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。かしコインは全部で ${kid.coins}枚。</p></div></div>`;
+      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。かしコインは今 ${kid.coins}枚。</p></div></div>`;
   } else if (tab === 'days' && day) {
     const D = rep.days.get(day), all = D?.answers || [], list = only ? all.filter(e => e.result !== 'ok') : all, dd = kid.days[day] || { sec: 0, n: 0, ok: 0 };
     pane.innerHTML = `<p><button class="btn" data-act="alldays">${ICON.back}日の一覧</button></p><h2>${MD(day)}　<span class="pill ${STAT[dayStatus(rep, day)][1]}">${STAT[dayStatus(rep, day)][0]}</span></h2><p>${hm(dd.sec)}、${dd.n}問中 ${dd.ok}問を1回で正解${dd.les ? `。レッスン ${times(dd)}` : ''}</p>${D?.sessions.size ? `<ul class="plain sess">${[...D.sessions.values()].map(x => { const l = (x.start || x.end).les; return `<li><span>${x.start ? clock(x.start) : '？'}〜${x.end ? clock(x.end) : ''}　${l ? lesName(l) : (x.start || x.end).daily ? 'きょうの学習' : '自由な練習'}</span><small>${x.end?.done ? '終わりまで' : '途中まで'}</small></li>`; }).join('')}</ul>` : ''}${D?.lessons.length ? `<p class="small">読んだ説明：${[...new Set(D.lessons.map(l => unitName(l.unitId)))].join('、')}</p>` : ''}${D?.tests.map(t => `<p><b>まとめテスト</b> ${unitName(t.unitId)}：${t.score} / ${t.total}</p>`).join('') || ''}
@@ -1754,17 +2049,17 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   } else if (tab === 'set') {
     const c = kid.settings; pane.innerHTML = `<div class="cols"><div class="card"><h2>学校の進み具合（今ここ）</h2><p class="small">ふだんは月に合わせて自動で選びます。学校とずれている時だけ、今習っている単元を選んでください。その後のずれも自動で続きます。</p>${subjectsFor(g).map(x => `<label class="row">${SUBJECTS[x].n}<select data-now="${x}"><option value="">自動（月に合わせる）</option>${app.content.units.filter(u => u.subject === x).map(u => `<option value="${u.unitId}" ${c.now[x]?.unitId === u.unitId ? 'selected' : ''}>${u.grade !== g ? `小${u.grade} ` : ''}${esc(plainText(u.title))}${u.ready ? '' : '（準備中）'}</option>`).join('')}</select></label>`).join('')}</div>
       <div class="card"><h2>先取り</h2>${subjectsFor(g).map(x => `<div class="row"><span>${SUBJECTS[x].n}</span><div class="seg sm">${[[0, '学校と同じ'], [1, '1か月'], [4, '1学期']].map(([n, t]) => `<button data-act="ahead" data-s="${x}" data-n="${n}" aria-pressed="${(c.ahead[x] || 0) === n}">${t}</button>`).join('')}</div></div>`).join('')}</div>
-      <div class="card"><h2>かしコイン ${coin} ${kid.coins}枚</h2><p class="small">ヒントなしで1回で正解すると1枚。1日の上限：</p><div class="seg sm">${[10, 20, 30].map(n => `<button data-act="cap" data-n="${n}" aria-pressed="${c.coinCap === n}">${n}枚</button>`).join('')}</div><p class="small">今はアプリの中で数えるだけです。</p><h2>音</h2><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="snd" data-v="${v}" aria-pressed="${(c.sound !== false) === v}">効果音を${t}</button>`).join('')}</div></div>
+      <div class="card"><h2>かしコイン ${coin} ${kid.coins}枚</h2><p class="small">レッスンを1回終えると1〜5枚。1回で正解した分と、まちがえた後に直せた分で決まります。${kid.hero?.spent ? `これまでにヒーローの強化で${kid.hero.spent}枚使いました。` : ''}1日の上限：</p><div class="seg sm">${[10, 20, 30].map(n => `<button data-act="cap" data-n="${n}" aria-pressed="${c.coinCap === n}">${n}枚</button>`).join('')}</div><p class="small">使い道は、ヒーローの見た目とわざの強化です。強くなっても問題は変わりません。</p><h2>ヒーローのたたかい</h2><p class="small">正解した時の1秒以内の演出、おまけシーン、ホウルガ王の挑戦をまとめて出すか選べます。</p><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="bat" data-v="${v}" aria-pressed="${(c.battle !== false) === v}">${t}</button>`).join('')}</div><h2>音</h2><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="snd" data-v="${v}" aria-pressed="${(c.sound !== false) === v}">効果音を${t}</button>`).join('')}</div></div>
       <div class="card"><h2>名前と学年</h2>${kidForm({ name: kid.name, grade: g, color: kid.color }, 0)}<div class="btns"><button class="btn main" data-act="ren">変える</button><button class="btn danger" data-act="del">この子を外す</button></div></div></div><p class="small">ここで変えたことは、つないである全部の端末に届きます。</p>`;
     pane.querySelectorAll('[data-now]').forEach(x => { x.onchange = () => { emit(kid, 'set', { k: 'now.' + x.dataset.now, v: nowSetting(kid, app.content.units.find(u => u.unitId === x.value), T), who: s.viewer }); toast('変えました'); }; });
   } else {
     pane.innerHTML = `<div class="cols"><div class="card"><h2>ほかの端末とつなぐ</h2><p class="syncline">${syncLine()}</p>${linkForm()}<div class="btns"><button class="btn main" data-act="link">${s.link ? 'つなぎ直す' : 'つなぐ'}</button>${s.link ? '<button class="btn" data-act="sync">今すぐそろえる</button><button class="btn" data-act="cut">つなぐのをやめる</button>' : ''}</div><p class="small">つなぐと、名前・問題と答え・評価が受け口に送られます。</p></div><div class="card"><h2>記録の控え</h2><p>${book.volatile ? '<b>この開き方では記録が残りません。</b>' : `この端末に ${book.log.size}件の記録があります。`}月に1回くらい、控えを書き出しておくと安心です。</p><p class="small">前に書き出した日：${s.exportedAt || 'まだ'}</p><div class="btns"><button class="btn main" data-act="exp">控えを書き出す</button><button class="btn" data-act="imp">控えを読み込む</button></div></div><div class="card"><h2>ホーム画面に追加（iPhone・iPad）</h2><p>Safari の共有ボタン →「ホーム画面に追加」。通信がなくても使えます。追加しないで長く開かないと、Safari が記録を消すことがあります。</p><p><b>親のスマホ</b>では <a href="oya.html">おうちの人だけの入口</a> を開いてから追加してください。</p></div>
-      <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・絵・プログラムはこのアプリのために作ったものです。読み上げは端末の声を使います。</p></div></div>`;
+      <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・プログラムと、敵や図の絵は、このアプリのために作ったものです。ヒーロー、ホウルガ王、ドクター・モヤンの絵は、画像生成 AI（Higgsfield）で作り、背景をぬいて一部を直したものです。読み上げは端末の声を使います。</p></div></div>`;
   }
   acts(el, {
     back: () => go('who'), viewer: () => go('viewer'), kid: b => again({ id: b.dataset.id, day: undefined }), tab: b => again({ tab: b.dataset.t, day: undefined }), day: b => go('parent', { tab: 'days', id, day: b.dataset.d }), alldays: () => again({ day: undefined }), only: b => again({ only: b.dataset.v === '1' }), exp: exportFile, imp: importFile,
     mark: b => { const f = b.closest('[data-ref]'), a = book.log.get(f.dataset.ref), y = scrollY; emit(kid, 'mark', { ref: a.id, key: a.key, who: s.viewer, mark: b.dataset.m, text: $(f, '.cm').value.trim() }); again().then(() => scrollTo(0, y)); toast('評価を残しました'); },
-    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, cap: b => { emit(kid, 'set', { k: 'coinCap', v: +b.dataset.n, who: s.viewer }); again(); }, snd: b => { emit(kid, 'set', { k: 'sound', v: b.dataset.v === 'true', who: s.viewer }); again(); },
+    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, cap: b => { emit(kid, 'set', { k: 'coinCap', v: +b.dataset.n, who: s.viewer }); again(); }, bat: b => { emit(kid, 'set', { k: 'battle', v: b.dataset.v === 'true', who: s.viewer }); again(); }, snd: b => { emit(kid, 'set', { k: 'sound', v: b.dataset.v === 'true', who: s.viewer }); again(); },
     ren: () => { const f = readForm($(pane, '.kidform')); if (!f.name) return toast('名前を入れてください'); emit(kid, 'kid', { name: f.name, color: f.color, entry: f.grade === g ? kid.entry : entryForGrade(f.grade, T) }); toast('変えました'); again(); },
     del: async () => { if (await modal(`<h2>「${esc(kid.name)}」を外しますか？</h2><p>つないである全部の端末で、一覧から消えます。元に戻せません。記録の中身は記録帳に残ります。</p>`, [{ t: 'やめる', v: false, cls: 'main' }, { t: '外す', v: true, cls: 'danger' }])) { emit(kid, 'kid', { gone: true }); s.kids = s.kids.filter(k => k !== kid); app.kid = null; save(); s.kids.length || parentOnly ? go('parent') : go('setup'); } },
     add: () => { const k = addKid({ name: `${s.kids.length + 1}人目`, color: 'leaf', entry: entryForGrade(1, T) }); go('parent', { tab: 'set', id: k.id }); },
