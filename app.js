@@ -1633,13 +1633,25 @@ const MOTIF = {
   hello: '<path d="M-3 6a3.500 3.500 0 11-2-3V-7L6-10V3a3.500 3.500 0 11-2-3V-5l-7 2z" fill="currentColor"/>',
   kokemaru: `<g fill="currentColor">${[0, 72, 144, 216, 288].map(a => `<circle r="4.200" cy="-5.500" transform="rotate(${a})"/>`).join('')}</g><circle r="3" fill="#fff"/>`,
 };
-const ring = (id, n, r, size, tone = '') => Array.from({ length: n }, (_, i) => `<g transform="rotate(${360 / n * i}) translate(0 ${-r}) scale(${size})" ${tone && i % 2 ? `color="${tone}"` : ''}>${MOTIF[id]}</g>`).join('');
-/** 人物。進化の段と強化は、後ろの輪・光・前の飾りで見せる */
+/** 進化の段ごとの絵。1段目は id のまま、2・3段目は id-2・id-3 */
+const art = (id, stage = 1) => stage > 1 && CAST[id].stages ? `${id}-${stage}` : id;
+/** 絵の中の顔の場所と大きさ（絵の幅・高さを1とした、中心の横・たて・頭の高さ）。小さな丸に顔を出す時に使う */
+const FACE = {
+  gianote: [[.5, .085, .18], [.49, .15, .19], [.5, .215, .17]], fuderia: [[.52, .19, .23], [.51, .16, .3], [.53, .215, .21]], pitariku: [[.16, .15, .3], [.17, .14, .28], [.49, .15, .28]],
+  chizuma: [[.41, .1, .21], [.55, .1, .19], [.46, .16, .19]], hello: [[.37, .2, .38], [.36, .21, .4], [.46, .2, .27]], kokemaru: [[.44, .11, .26], [.44, .11, .26], [.5, .3, .21]],
+};
+const facePic = (id, stage = 1) => { const [x, y, h] = FACE[id][stage - 1]; return `<i class="face" style="--c:${CAST[id].c};--fh:${h};--fx:${-x * 100}%;--fy:${-y * 100}%">${img(art(id, stage))}</i>`; };
+/** 左を向いている絵は、敵の方（右）へ向ける。文字盤のある絵は、うらがえさない */
+const LEFT = new Set(['pitariku', 'pitariku-2', 'chizuma']);
+/** 人物。進化は絵を切りかえ、強化は光と前の飾りで見せる */
 function heroFig(id, { stage = 1, part = 0, flip = false } = {}) {
-  const r = MOTIF[id], back = !r ? '' : `<svg class="aura" viewBox="-100 -100 200 200" aria-hidden="true">${stage > 2 ? `<g class="rays" fill="#ffd34d">${Array.from({ length: 12 }, (_, i) => `<path d="M-5-52L0-98L5-52z" transform="rotate(${30 * i})"/>`).join('')}</g>` : ''}${stage > 1 ? `<circle r="70" class="disc"/><circle r="74" class="line"/><g class="turn">${ring(id, stage > 2 ? 10 : 6, 82, 1.15, stage > 2 ? '#e0a100' : '')}</g>` : part ? '<circle r="66" class="disc soft"/>' : ''}</svg>`;
-  const front = r && part ? `<svg class="deco" viewBox="0 0 100 100" aria-hidden="true">${[[84, 26], [16, 70], [88, 78]].slice(0, part).map(([x, y], i) => `<g transform="translate(${x} ${y}) scale(${.75 + i * .12})" class="tw" color="#f0b000">${r}</g>`).join('')}</svg>` : '';
-  return `<span class="hf st${stage} pt${part}${flip ? ' flip' : ''}" style="--hc:${CAST[id].c}">${back}${img(id)}${front}</span>`;
+  const r = MOTIF[id], back = r && (part || stage > 2) ? `<svg class="aura" viewBox="-100 -100 200 200" aria-hidden="true"><circle r="66" class="disc soft"/></svg>` : '';
+  const front = r && part ? `<svg class="deco" viewBox="0 0 100 100" aria-hidden="true">${(stage > 1 ? [[94, 8], [5, 93], [95, 93]] : [[84, 26], [16, 70], [88, 78]]).slice(0, part).map(([x, y], i) => `<g transform="translate(${x} ${y}) scale(${.75 + i * .12})" class="tw" color="#f0b000">${r}</g>`).join('')}</svg>` : '';
+  return `<span class="hf st${stage} pt${part}${flip && LEFT.has(art(id, stage)) ? ' flip' : ''}" style="--hc:${CAST[id].c}">${back}${img(art(id, stage))}${front}</span>`;
 }
+/** 進化した時：前のすがたから、新しいすがたへ（1秒以内） */
+const evoNews = () => news.hero.find(u => u.evolved);
+const evoScene = u => `<div class="evo" style="--hc:${CAST[u.id].c}" role="img" aria-label="${castName(u.id)} ${L('しんか', '進化')}"><span class="was">${heroFig(u.id, { stage: u.stage - 1 })}</span><svg class="to" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l9 8-9 8zM12 4l9 8-9 8z" fill="#f0a400"/></svg><span class="now"><svg class="flash" viewBox="-100 -100 200 200" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<path d="M-6-40L0-98L6-40z" transform="rotate(${30 * i})" fill="#ffd34d"/>`).join('')}</svg>${heroFig(u.id, { stage: u.stage })}</span></div>`;
 const FOG = { sansu: ['#8b7fd0', '#5d4fa8'], kokugo: ['#b07ac9', '#7d4699'], rika: ['#6f9fc4', '#3f6f97'], shakai: ['#a59168', '#74603a'], eigo: ['#c97a98', '#96486a'], other: ['#8fa07e', '#5f7050'] };
 const FOG_OF = { kazu: 'sansu', katachi: 'sansu', moji: 'kokugo', yomi: 'kokugo', naze: 'rika', fushigi: 'rika', doko: 'shakai', itsu: 'shakai', abc: 'eigo', kiku: 'eigo', wasure: 'other', ukkari: 'other', moyan: 'sansu' };
 /** 敵。きり（fog）がうすくなり、最後に晴れると、中から「ひらめきの子」が出てくる */
@@ -1656,7 +1668,7 @@ function foeFig(id) {
 function battle(kid, { hero, foe, act = 'ready', from = 1, to = from, big = false, name = '' }) {
   const team = [].concat(hero), lead = heroInfo(kid, team[0]), shots = act === 'hit' || act === 'clear' ? team.length > 1 ? team : Array(lead.part > 1 ? 2 : 1).fill(team[0]) : [];
   return `<div class="bt a-${act}${big ? ' big' : ''}${team.length > 1 ? ' team' : ''} pw${lead.part}" style="--m0:${from};--m1:${act === 'clear' || act === 'still' ? 0 : to}" role="img" aria-label="${name || `${team.map(castName).join('、')}と ${FOE_NAME[foe]}`}">
-    <span class="hs">${team.map(id => { const i = heroInfo(kid, id); return heroFig(id, { ...i, flip: id === 'pitariku' || id === 'chizuma' }); }).join('')}</span>${foeFig(foe)}
+    <span class="hs">${team.map(id => { const i = heroInfo(kid, id); return heroFig(id, { ...i, flip: true }); }).join('')}</span>${foeFig(foe)}
     ${shots.map((id, i) => `<svg class="shot" viewBox="-12 -12 24 24" style="--i:${i};color:${lead.part ? '#f0a800' : CAST[id].c}" aria-hidden="true">${MOTIF[id]}</svg>`).join('')}${shots.length ? `<svg class="burst" viewBox="-50 -50 100 100" aria-hidden="true">${Array.from({ length: lead.part > 2 ? 16 : 8 }, (_, i) => `<path d="M0-18V-${i % 2 ? 34 : 44}" transform="rotate(${360 / (lead.part > 2 ? 16 : 8) * i})" stroke="${i % 2 ? '#ffd34d' : CAST[team[0]].c}" stroke-width="6" stroke-linecap="round"/>`).join('')}</svg>` : ''}</div>`;
 }
 /** ボス戦に来る人。チーム技がそろっていれば、その学年の全員 */
@@ -1666,8 +1678,8 @@ const xpBar = i => `<span class="track xp" role="progressbar" aria-valuenow="${i
 const stageName = (id, s) => L(CAST[id].low[s - 1], renderText(CAST[id].stages[s - 1]));
 /** レッスンの終わりに出す、レベルのようす */
 function levelNews(kid, id) {
-  const i = heroInfo(kid, id), up = [...new Map(news.hero.map(u => [u.id, u])).values()], evo = news.hero.find(u => u.evolved);
-  return `<div class="lvrow"><b>${castName(id)}</b><span>Lv ${i.lv}</span>${xpBar(i)}</div>${up.length ? `<p class="lvup">${evo ? `${castName(evo.id)}${L('が しんか！', 'が進化！')} 「${stageName(evo.id, evo.stage)}」` : up.map(u => `${castName(u.id)} ${L('レベルアップ！', 'レベルアップ！')} Lv ${u.lv}`).join('<br>')}</p>` : ''}${kingNews()}`;
+  const i = heroInfo(kid, id), up = [...new Map(news.hero.map(u => [u.id, u])).values()], evo = up.filter(u => news.hero.some(n => n.id === u.id && n.evolved));
+  return `<div class="lvrow"><b>${castName(id)}</b><span>Lv ${i.lv}</span>${xpBar(i)}</div>${up.length ? `<p class="lvup">${evo.length ? evo.map(u => `${castName(u.id)}${L('が しんか！', 'が進化！')} 「${stageName(u.id, u.stage)}」`).join('<br>') : up.map(u => `${castName(u.id)} ${L('レベルアップ！', 'レベルアップ！')} Lv ${u.lv}`).join('<br>')}</p>` : ''}${kingNews()}`;
 }
 const kingLine = k => ({ run: L(`${k.n}もん れんぞく せいかい！ みごとだ。`, `${k.n}問連続正解！ 見事だ。`), days: L(`${k.n}にち つづいたな。みごとだ。`, `${k.n}日続いたな。見事だ。`), rank: L(`${TIER_NAME[k.n]}に あがったか。みごとだ。`, `${TIER_NAME[k.n]}に上がったか。見事だ。`), race: L('まえの じぶんを こえたな。みごとだ。', '前の自分をこえたな。見事だ。') }[k.kind]);
 const kingNews = () => news.king.length ? `<div class="kingsay">${img('king')}<p><b>${castName('king')}</b>「${kingLine(news.king.at(-1))}」</p></div>` : '';
@@ -1687,7 +1699,7 @@ function omake(kid) {
     if (low() && soundState.on) talk();
   }; show();
 }
-const omakeCard = kid => fx() && peekHero(kid).goals ? `<button class="omk" data-omake><span class="pics">${img(sceneFor(app.grade, peekHero(kid).goals)[0][0])}</span><span><b>${L('おまけ シーンを みる', 'おまけシーンを見る')}</b><small>${L('すぐ おわるよ', 'すぐ終わるよ')}</small></span>${ICON.play}</button>` : '';
+const omakeCard = kid => fx() && peekHero(kid).goals ? `<button class="omk" data-omake><span class="pics">${(id => img(art(id, CAST[id].stages && heroInfo(kid, id).stage)))(sceneFor(app.grade, peekHero(kid).goals)[0][0])}</span><span><b>${L('おまけ シーンを みる', 'おまけシーンを見る')}</b><small>${L('すぐ おわるよ', 'すぐ終わるよ')}</small></span>${ICON.play}</button>` : '';
 
 /* ---- ホウルガ王 ---- */
 /** 王の挑戦。相手は、いつも自分の前の記録 */
@@ -1715,7 +1727,7 @@ view('heroes', (el, { show } = {}) => {
       if (!nextPart(kid, id)?.ok || nextPart(kid, id).lv !== p.lv) return; emit(kid, 'buy', { hero: id, lv: p.lv, cost: p.cost }); play('done'); const y = scrollY; go('heroes', { show: id }).then(() => scrollTo(0, y)); } });
 });
 
-return { fx, castName, heroPic, news, heroFig, foeFig, battle, bossTeam, isTeam, levelNews, kingLine, kingNews, nextFoe, omake, omakeCard, kingCard, racePlan };
+return { fx, castName, heroPic, news, facePic, heroFig, evoNews, evoScene, foeFig, battle, bossTeam, isTeam, levelNews, kingLine, kingNews, nextFoe, omake, omakeCard, kingCard, racePlan };
 })();
 const mjs_ui_play_js = (() => {
 // 学習を進める画面。1回のレッスン（plan.les がある）も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
@@ -1732,7 +1744,7 @@ const { SUBJECTS } = mjs_core_content_js;
 const { heroFor, foeFor } = mjs_core_hero_js;
 const { rankNews, rankNewsHtml } = mjs_ui_rank_js;
 const { FOE_NAME } = mjs_core_story_js;
-const { fx, battle, foeFig, news, levelNews, kingLine, bossTeam, isTeam, omake, omakeCard, heroPic, castName } = mjs_ui_battle_js;
+const { fx, battle, foeFig, news, levelNews, evoNews, evoScene, kingLine, bossTeam, isTeam, omake, omakeCard, heroPic, castName } = mjs_ui_battle_js;
 
 const freePlan = (...steps) => ({ free: true, date: today(), i: 0, steps: steps.map(s => ({ done: 0, asked: [], res: [], ...s })) });
 /** レッスンの種類の名前と絵 */
@@ -1884,10 +1896,12 @@ view('play', async (el, { plan, back, unit, kind }) => {
       <h2>${L('こたえあわせ', '答え合わせ')}</h2><ol class="review">${s.asked.map((k, i) => { const q = app.content.question(k); if (!q) return ''; const r = s.res[i]; return `<li class="${r}"><span class="rm">${r === 'ok' ? '○' : r === 'free' ? '—' : '×'}</span><div><p>${renderText(q.prompt)}</p>${r === 'ng' && s.said?.[i] ? `<p class="small">${L('きみの こたえ', '自分の答え')}：${renderText(s.said?.[i] || '')}</p>` : ''}<p><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>${r === 'ng' ? `<p class="ex">${renderText(q.explain || '')}</p>` : ''}</div></li>`; }).join('')}</ol><div class="foot"><button class="btn main big" data-n>${L('つぎへ', '次へ')}</button></div>`;
     $(stage, '[data-n]').onclick = () => { s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
   }
+  /** 終わりの絵。進化した時は、進化の場面 */
+  const ending = () => evoNews() ? evoScene(evoNews()) : battle(kid, { hero: lead, foe, act: isTest ? 'ready' : 'clear', from: isTest ? .4 : mist(), big: true });
   function finish() {
     clean(); bar(); const { goal, race } = end(true); play('done'); if (les) { save(); return lessonFinish(goal); }
     if (plan.race) return raceFinish(race);
-    stage.innerHTML = `<div class="center finish">${confetti()}${show ? battle(kid, { hero: lead, foe, act: isTest ? 'ready' : 'clear', from: isTest ? .4 : mist(), big: true }) + levelNews(kid, lead) : mascot('cheer', kid.color)}<h1>おつかれさま！</h1>${rankNewsHtml()}
+    stage.innerHTML = `<div class="center finish">${confetti()}${show ? ending() + levelNews(kid, lead) : mascot('cheer', kid.color)}<h1>おつかれさま！</h1>${rankNewsHtml()}
       <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>
       <button class="btn main big" data-h>${L('もどる', 'もどる')}</button></div>`;
     $(stage, '[data-h]').onclick = onExit;
@@ -1901,7 +1915,7 @@ view('play', async (el, { plan, back, unit, kind }) => {
   /** レッスンの終わり。goal はちょうど今日の目標に届いた時 */
   function lessonFinish(goal) {
     const g = goalState(kid, today(), app.grade), got = kid.coins - start.coins, early = goal && g.n < g.max;
-    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? battle(kid, { hero: lead, foe, act: isTest ? 'ready' : 'clear', from: isTest ? .4 : mist(), big: true }) : mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}${rankNewsHtml()}
+    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}${rankNewsHtml()}
       <p class="lead">${goal ? early ? L('10ぷん がんばったね！ ここで おしまいで いいよ。', '10分がんばったから、ここで達成！ 終わりにしていいよ。') : L('ここで おしまいで いいよ。やりたい ひとは もう1かい！', 'ここで終わりにしていいよ。やりたい人は、もう1回！') : g.reached ? L('もくひょうの あとも がんばったね！', '目標のあとも、がんばったね！') : L(`もくひょうまで あと ${g.left}かい。`, `目標まであと${g.left}回。`)}</p>
       <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>${show ? levelNews(kid, lead) : ''}${goal ? omakeCard(kid) : ''}${coinNote()}
       </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${g.reached ? L('もう1かい', 'もう1回') : L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
@@ -1933,7 +1947,7 @@ const mjs_ui_home_js = (() => {
 // 子どもの選択、ホーム、教科と単元、漢字の練習。
 const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadStrokes, today, toast } = mjs_ui_app_js;
 const { mascot, ICON, coin, COLORS, top } = mjs_ui_art_js;
-const { fx, battle, kingCard, omake, omakeCard, racePlan, heroPic } = mjs_ui_battle_js;
+const { fx, battle, kingCard, omake, omakeCard, racePlan, facePic } = mjs_ui_battle_js;
 const { foeFor, heroFor, heroInfo, teamFor } = mjs_core_hero_js;
 const { rankCard } = mjs_ui_rank_js;
 const { CAST, FOE_NAME } = mjs_core_story_js;
@@ -1963,7 +1977,7 @@ view('home', el => {
     <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : g.reached ? L('もう1かい', 'もう1回') : L('はじめる', '始める')}</button>${coinNote()}` : ''}${g.reached ? omakeCard(kid) : ''}
     ${map.subs.length ? `<button class="mapbtn" data-act="map">${ICON.map}<span><b>${map.month}${L('がつの マップ', '月のマップ')}</b><small>${map.left ? L(`こんげつは あと ${map.left}かい`, `今月はあと${map.left}回`) : L('こんげつの ぶんは ぜんぶ おわったよ！', '今月の分は全部終わったよ！')}</small><span class="track"><i style="width:${map.total ? map.n / map.total * 100 : 100}%"></i></span></span></button>` : ''}
     <ul class="week" aria-label="${L('こんしゅう', '今週')}">${week.map((k, i) => `<li class="${kid.days[k]?.done ? 'st' : kid.days[k]?.n ? 'half' : ''}${i === mon ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${kid.days[k]?.done ? ICON.check : ''}</i></li>`).join('')}</ul></section>
-  <section class="side"><button class="card heroes" data-act="heroes"><span class="pics">${teamFor(app.grade).slice(0, 3).map(id => `<i style="--c:${CAST[id].c}">${heroPic(id)}</i>`).join('')}</span><span><b>${L('ヒーローを そだてる', 'ヒーローを育てる')}</b><small>${L(`${CAST[teamFor(app.grade)[0]].n} Lv ${heroInfo(kid, teamFor(app.grade)[0]).lv}`, `Lv ${Math.max(...teamFor(app.grade).map(id => heroInfo(kid, id).lv))}まで育ったよ`)}</small></span></button>${rankCard(kid)}${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
+  <section class="side"><button class="card heroes" data-act="heroes"><span class="pics">${teamFor(app.grade).slice(0, 3).map(id => facePic(id, heroInfo(kid, id).stage)).join('')}</span><span><b>${L('ヒーローを そだてる', 'ヒーローを育てる')}</b><small>${L(`${CAST[teamFor(app.grade)[0]].n} Lv ${heroInfo(kid, teamFor(app.grade)[0]).lv}`, `Lv ${Math.max(...teamFor(app.grade).map(id => heroInfo(kid, id).lv))}まで育ったよ`)}</small></span></button>${rankCard(kid)}${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
     <h2>${L('じゆうに やる', '自由にやる')}</h2><div class="subs">${subs.map(({ s, m, list, u }) => { const p = list.length ? list.reduce((t, x) => t + unitProgress(kid, app.content.unit(x.unitId)), 0) / list.length : 0; return `<button class="sub" data-act="sub" data-s="${s}" ${list.length ? '' : 'disabled'} style="--c:${m.c};--s:${m.soft}"><span class="sic">${m.i}</span><span class="st"><b>${L(m.g, m.n)}</b><small>${u ? renderText(u.title) : L('じゅんびちゅう', '準備中')}</small><span class="track"><i style="width:${Math.round(p * 100)}%"></i></span></span></button>`; }).join('')}
     <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div>${fx() ? kingCard(kid) : ''}</section></div>`;
   el.querySelector('[data-omake]')?.addEventListener('click', () => omake(kid));
