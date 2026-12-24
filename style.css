@@ -18,7 +18,7 @@ ruby{ruby-align:center}rt{font-size:.52em;font-weight:500}
 .mascot .blink{transform-origin:50px 56px;animation:blink 5s infinite}@keyframes blink{0%,95%,100%{transform:scaleY(1)}97.5%{transform:scaleY(.1)}}
 .mascot.cheer{animation:hop .5s ease-out 2}@keyframes hop{50%{transform:translateY(-12px)}}
 .ico{width:1.4em;height:1.4em;flex:none;vertical-align:-.3em}
-.coin{display:inline-grid;place-items:center;width:1.55em;height:1.55em;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffe89a,#f3ab10);border:2px solid #d18b00;color:#6d4300;font-style:normal;font-weight:800;font-size:.85em;line-height:1;flex:none}
+.coin{display:inline-block;width:1.55em;height:1.55em;vertical-align:-.4em;flex:none}
 .btn{min-height:52px;padding:8px 20px;border-radius:16px;background:var(--card);border:2px solid var(--line);font-weight:800;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .08s}
 .btn:active:not(:disabled){transform:translateY(2px)}.btn:disabled{opacity:.42}
 .btn.main{background:var(--main);border-color:var(--main);color:#fff;box-shadow:0 4px 0 #0a4e7c}.btn.main:active:not(:disabled){box-shadow:0 1px 0 #0a4e7c}.btn.main:disabled{box-shadow:none}
@@ -139,7 +139,7 @@ h3{font-size:.95rem;margin:14px 0 2px}.nums{display:grid;grid-template-columns:r
 .sess small{white-space:nowrap;color:var(--sub)}
 .sess small{flex:none}.sess li>span{flex:1 1 0;min-width:0;word-break:normal;overflow-wrap:anywhere}.sess ruby{white-space:normal}
 /* ヒーローのたたかい（演出は1秒以内） */
-.bt{--h:88px;position:relative;width:100%;height:var(--h);display:flex;justify-content:space-between;align-items:flex-end;padding:4px 10px;border-radius:18px;overflow:hidden;background:linear-gradient(#cfeafb 0 62%,#b9dfa6 62% 66%,#a5d391 66%);isolation:isolate}
+.bt{--h:88px;position:relative;width:100%;height:var(--h);display:flex;justify-content:space-between;align-items:flex-end;padding:4px 10px;border-radius:18px;overflow:hidden;background:#cfeafb center bottom/cover no-repeat;isolation:isolate}
 .bt.big{--h:150px;max-width:460px}.hs,.ff,.hf{position:relative;height:100%;flex:none}.hs{display:flex;align-items:flex-end}
 .hf{display:inline-grid;place-items:center}.hf img{height:100%;width:auto;max-width:none;display:block;position:relative;z-index:1;-webkit-user-drag:none;pointer-events:none}.hf.flip img,.ff.flip img{transform:scaleX(-1)}
 .aura{position:absolute;inset:-14%;width:128%;height:128%;color:var(--hc);overflow:visible}.aura .disc{fill:var(--hc);opacity:.2}.aura .soft{fill:#ffd34d;opacity:.45}
@@ -180,10 +180,10 @@ h3{font-size:.95rem;margin:14px 0 2px}.nums{display:grid;grid-template-columns:r
 @media(max-width:480px){.hcard{grid-template-columns:96px minmax(0,1fr);gap:8px 14px}.hcard .hpic>.hf img{max-width:96px}.partl li{font-size:.92rem}}
 @media(orientation:landscape) and (max-height:480px){.intro .badge{display:none}.intro .bt.big{--h:76px}.intro{gap:4px}}
 @media(orientation:landscape) and (max-height:480px){.intro .bt.big{--h:56px}.intro .foename{display:none}.intro .chips{margin:0}}
-.emb{width:58px;height:51px;flex:none;display:block}.rkcard .emb{width:74px;height:65px}
-.track.rk{height:12px;max-width:none}.rktop{display:flex;align-items:center;gap:16px}.rktop>div{flex:1;min-width:0}.rktop .emb{width:112px;height:98px}.rktop h2,.rktop p{margin:2px 0}
+.emb{width:58px;height:56px;flex:none;display:grid;place-items:center;position:relative}.emb img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 2px 2px #0003)}.emb.yet::after{content:'？';grid-area:1/1;font-weight:800;color:#8a7a58;font-size:1.25rem;line-height:1;position:relative;top:-2px}.rkcard .emb{width:84px;height:78px}
+.track.rk{height:12px;max-width:none}.rktop{display:flex;align-items:center;gap:16px}.rktop>div{flex:1;min-width:0}.rktop .emb{width:136px;height:132px}.rktop .emb.yet::after{font-size:2.6rem}.rktop h2,.rktop p{margin:2px 0}
 .rkl{list-style:none;padding:0;margin:14px 0;display:grid;gap:10px}.rkl li{display:flex;align-items:center;gap:12px;background:#fff;border:2px solid var(--line);border-radius:18px;padding:10px 14px}.rkl li>div{flex:1;min-width:0}.rkl small{color:var(--sub)}.rkl p{margin:2px 0}.card .rkl li{align-items:flex-start;padding:10px}
-.rksteps{list-style:none;padding:0;margin:14px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:6px}.rksteps li{display:grid;justify-items:center;text-align:center;border-radius:14px;padding:6px 0;border:3px solid transparent}.rksteps .now{border-color:#f08a00;background:#fff}.rksteps .emb{width:46px;height:40px}.rksteps small{font-size:.68rem;white-space:nowrap}
+.rksteps{list-style:none;padding:0;margin:14px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:6px}.rksteps li{display:grid;justify-items:center;text-align:center;border-radius:14px;padding:6px 0;border:3px solid transparent}.rksteps .now{border-color:#f08a00;background:#fff}.rksteps .emb{width:60px;height:56px}.rksteps small{font-size:.68rem;white-space:nowrap}
 .rkb{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}.rkb li{display:grid;justify-items:center;text-align:center;background:#fff;border:2px solid var(--line);border-radius:16px;padding:10px 4px}.rkb b{font-size:.86rem}.rkb small{color:var(--sub)}
 .rknews{display:flex;align-items:center;gap:12px;border-radius:18px;padding:8px 14px;text-align:start;background:#fff3c4;border:2px solid #eecb6b;width:min(100%,460px)}.rknews p{margin:0;font-weight:800}.rknews.down{background:#eef4fb;border-color:#b9cfe6}.rknews .pop{animation:hop .6s}
 .spark{display:block;width:100%;height:46px;margin:4px 0}.exf label{display:block;margin:8px 0;font-weight:700}
@@ -192,9 +192,33 @@ h3{font-size:.95rem;margin:14px 0 2px}.nums{display:grid;grid-template-columns:r
 @media(max-height:700px){.evo{--h:128px}}@media(orientation:landscape) and (max-height:480px){.evo{--h:84px;gap:16px}}
 /* 小さく出す所では、光を弱くして絵を見せる */
 .bt .hf img{filter:none}.bt .pt1 img,.bt .pt2 img,.bt .pt3 img{filter:drop-shadow(0 0 2px #ffcf33)}.bt.team .hf+.hf img{filter:none}
-.gd{width:34px;height:37px;flex:none;display:block}.gdcard .gd,.gdnews .gd{width:52px;height:56px}.gdcard{border-color:#e0a92b;background:linear-gradient(100deg,#f1f4fb,var(--card))}.track.gdt{height:12px}.track.gdt i{background:#c98a00}.big{font-size:1.5rem}
+.gd{object-fit:contain;width:38px;height:34px;flex:none;display:block}.gdcard .gd,.gdnews .gd{width:52px;height:56px}.gdcard{border-color:#e0a92b;background:linear-gradient(100deg,#f1f4fb,var(--card))}.track.gdt{height:12px}.track.gdt i{background:#c98a00}.big{font-size:1.5rem}
 .gdtop{display:flex;align-items:center;gap:16px;border-color:#e0a92b}.gdtop>div{flex:1;min-width:0}.gdtop .gd{width:92px;height:100px}.gdtop h2{font-size:2.1rem;line-height:1.2;margin:0}.gdtop p{margin:4px 0}
 .gdl,.gdh{list-style:none;padding:0;margin:10px 0 18px;display:grid;gap:10px}.gdl li,.gdh li{display:flex;gap:12px;align-items:center;background:#fff;border:2px solid var(--line);border-radius:18px;padding:12px 14px}.gdl li>div,.gdh li>div{flex:1;min-width:0}.gdl b{display:flex;justify-content:space-between;gap:8px}.gdl small,.gdh small{color:var(--sub)}.gdl div>small,.gdh small{display:block}.gdl em{font-style:normal;font-weight:800;color:#7d5200;white-space:nowrap}.gi .ico{width:30px;height:30px}.gi{flex:none;color:#1d2b4f}.gdh li.ok,.gdh li.paid{border-color:#8fc9a0}.gdh li>span{flex:none;font-weight:800}
 .gdnews{background:#eef2fb;border-color:#e0a92b}.gdnews p{font-size:1.35rem}.gdnews small{display:block;font-size:.85rem;font-weight:700}.modal .gd{width:64px;height:69px;margin:0 auto}
 .gdreq+.gdreq{border-top:2px solid var(--line);margin-top:14px;padding-top:6px}.gdsign{border-radius:14px;padding:8px 14px;background:#f4f1e8;margin:8px 0}.gdsign.some{background:var(--hint)}.gdsign p,.gdsign ul{margin:4px 0}.gdsign ul{padding-inline-start:1.2em}.gddue{border-color:#e0a92b}.gdrule{padding-inline-start:1.2em;margin:8px 0}.gdrule li{margin:6px 0}
 .gdpage>h2{margin-top:20px}.tabs button{flex:1 0 auto;padding-inline:10px}
+/* 敵のロボット。ダメージで暗くなってかたむき、たおれると中から「ひらめきの子」が出る */
+.ff.bot{display:inline-grid;place-items:center}.ff.bot img{grid-area:1/1;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:50% 100%;transform-origin:50% 100%;pointer-events:none}
+.ff.bot .fog{opacity:1;filter:brightness(calc(.62 + .38*var(--m1,1))) drop-shadow(0 2px 2px #0004);rotate:calc((1 - var(--m1,1))*7deg)}.ff.bot .buddy{opacity:0;inset:12%;width:76%;height:76%}
+.a-hit .bot .fog{animation:dent .4s .4s both}@keyframes dent{from{filter:brightness(calc(.62 + .38*var(--m0)));rotate:calc((1 - var(--m0))*7deg)}40%{filter:brightness(1.9)}}
+.a-clear .bot .fog,.a-still .bot .fog{opacity:0}.a-clear .bot .fog{animation:fall .55s .4s both}@keyframes fall{from{opacity:1;transform:none}35%{filter:brightness(2.2)}to{opacity:0;transform:rotate(38deg) translateY(18%) scale(.7)}}
+.a-clear .bot .buddy,.a-still .bot .buddy{opacity:1;filter:drop-shadow(0 0 8px #ffe06a)}.a-ready .bot .fog,.foe .bot .fog{animation:stomp 1.6s ease-in-out infinite}@keyframes stomp{50%{transform:translateY(-3%) scale(1.02)}}
+.yokoku .bot .fog{filter:brightness(.18)}
+/* お宝：ゆれて光る（0〜0.7秒）→ 開く（0.7〜1.6）→ まぶしく光る（1.4〜2）→ 宝箱が消えて、コインか金塊だけが残る */
+.tre{width:min(100%,460px);display:grid;justify-items:center;gap:4px;border-radius:22px;padding:8px 14px 14px;background:radial-gradient(circle at 50% 34%,#5a4a9c,#2b2f63);color:#fff;overflow:hidden}
+.trebox{appearance:none;border:0;background:none;padding:0;position:relative;width:230px;height:182px;cursor:pointer;animation:drop .5s .7s both}@keyframes drop{from{transform:translateY(-130%)}70%{transform:translateY(0) scale(1.06,.92)}to{transform:none}}.trebox:disabled{cursor:default;color:inherit}
+.trebox>img{position:absolute;pointer-events:none;left:0;right:0;margin:auto}.trebox .shut{width:150px;bottom:8px;animation:rattle 1.1s 1.4s infinite}@keyframes rattle{0%,60%,100%{rotate:0deg}70%,90%{rotate:-3deg}80%{rotate:3deg}}
+.trebox .wide{width:158px;bottom:4px;opacity:0}.trebox .prize{top:0;bottom:0;max-width:150px;max-height:158px;opacity:0;z-index:2;filter:drop-shadow(0 0 14px #ffd84a)}.trebox .prize.bars{max-width:214px;max-height:172px}
+.ray{position:absolute;left:50%;top:50%;width:340px;height:340px;margin:-170px;opacity:0;border-radius:50%;background:repeating-conic-gradient(#ffe48a66 0 9deg,#0000 9deg 24deg);mask:radial-gradient(#000 20%,#0000 68%);-webkit-mask:radial-gradient(#000 20%,#0000 68%)}
+.flash{position:absolute;left:50%;top:50%;width:300px;height:300px;margin:-150px;border-radius:50%;opacity:0;z-index:3;background:radial-gradient(#fff 20%,#fff3b8 42%,#ffd84a00 70%);pointer-events:none}
+.cs{position:absolute;left:50%;top:50%;z-index:2}.cs i{position:absolute;opacity:0;font-size:1.05rem}.trehint{margin:0;font-weight:800;min-height:1.6em}.treout{display:none;justify-items:center;gap:6px;width:100%}
+.treout .kicker{color:#ffe08a}.treout .gdnews{color:var(--ink);background:#fff6d6}.trec{margin:0;font-weight:800}.tre.open .trehint{display:none}
+.tre.open .shut{opacity:0;animation:charge .7s both}@keyframes charge{0%,20%,40%,60%,80%{opacity:1;rotate:-5deg}10%,30%,50%,70%{rotate:5deg}90%{opacity:1;rotate:0deg;transform:scale(1.1);filter:brightness(1.7) drop-shadow(0 0 16px #ffe06a)}to{opacity:0;transform:scale(1.1)}}
+.tre.open .wide{animation:lid 1.1s .68s both}@keyframes lid{0%{opacity:0;transform:scale(.9)}12%{opacity:1;transform:scale(1.12)}26%{transform:none}70%{opacity:1;filter:none}88%{opacity:1;filter:brightness(2.4)}to{opacity:0;filter:brightness(3)}}
+.tre.open .flash{animation:flash .75s 1.35s both}@keyframes flash{0%{opacity:0;transform:scale(.15)}50%{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(1.15)}}
+.tre.open .ray{opacity:1;animation:show .4s .75s both,turn 14s linear infinite}@keyframes turn{to{rotate:360deg}}@keyframes show{from{opacity:0}}
+.tre.open .prize{opacity:1;animation:prize .7s 1.72s both}@keyframes prize{from{opacity:0;transform:scale(.4)}55%{opacity:1;transform:scale(1.16)}to{opacity:1;transform:none}}.tre.open .treout{display:grid;animation:show .4s 2.1s both}
+.tre.open .cs i{animation:toss .8s calc(1.8s + var(--i)*.06s) both}@keyframes toss{from{opacity:0;transform:translate(-50%,-50%) scale(.4)}40%{opacity:1}to{opacity:1;transform:translate(calc((var(--i) - 2)*52px - 50%),calc(66px - (var(--i) - 2)*(var(--i) - 2)*7px))}}
+@media(orientation:landscape) and (max-height:480px){.trebox{height:130px}.trebox .shut,.trebox .wide{width:112px}.trebox .prize,.trebox .prize.bars{max-height:120px}}
+@media(prefers-reduced-motion:reduce){.tre *{animation-delay:0s!important}}

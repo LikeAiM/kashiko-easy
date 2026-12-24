@@ -817,6 +817,8 @@ function goldMonth(kid, ym, today) {
   }
   return { ym, cap, days, n, fix, ...(best || { sum: 0, q: 0, b: 0, t: 0, tests: 0 }) };
 }
+/** 見た目だけの決まり（額は変えない）：100円以上は金塊、それより少なければ金のコイン（2026-12-25） */
+const BAR_YEN = 100, goldBar = yen => yen >= BAR_YEN;
 /** 次の節目でふえる円（子の画面の「何をすると増える？」） */
 const stepYen = ({ cap, days, q, t, tests }) => { const a = yenOf(cap, days, q, t, tests); return { day: yenOf(cap, days + 1, q, t, tests) - a, map: yenOf(cap, days, q + 1, t, tests) - a, test: t ? yenOf(cap, days, q, t, tests + 1) - a : 0 }; };
 /** 申し込みの一覧。承認が1つでもあれば承認（同時に見送りと押しても、承認が勝つ）。2人が承認しても、1回分だけ */
@@ -835,7 +837,7 @@ function goldSigns(kid, today, since = '') {
   return { back: pick(g.back).map(([d]) => d), ahead: Object.keys(kid.days).filter(d => d > today && kid.days[d].n), fast: pick(g.fast).reduce((t, [, n]) => t + n, 0), many };
 }
 
-return { GOLD_DAYS, peekGold, monthCap, yearFor, capFor, goldSet, goldBase, tooFast, goldPin, testDup, goldTest, goldFix, goldEnd, goldAct, goldMonth, stepYen, goldAsks, goldInfo, goldSigns };
+return { GOLD_DAYS, peekGold, monthCap, yearFor, capFor, goldSet, goldBase, tooFast, goldPin, testDup, goldTest, goldFix, goldEnd, goldAct, goldMonth, BAR_YEN, stepYen, goldAsks, goldInfo, goldSigns };
 })();
 const mjs_core_log_js = (() => {
 // 記録のもと。1つ1つのできごとを、消さずに足していく。今の状態（進み具合・コイン・間違い直しの日）は、これを順に当てはめれば作り直せる。
@@ -1188,9 +1190,12 @@ const ICON = {
 };
 /** 画面の上の帯（もどるボタンと題） */
 function top(title) { return `<header class="bar"><button class="round" data-act="back" aria-label="もどる">${ICON.back}</button><h1>${title}</h1></header>`; }
-const coin = '<i class="coin" aria-hidden="true">か</i>';
+/** 絵のファイルの場所（1つのファイルにまとめた形では、中に入れた絵） */
+const src = id => globalThis.__DATA__?.art?.[id] || `art/${id}.webp`;
+const pic = (id, cls = '') => `<img class="${cls}" src="${src(id)}" alt="" draggable="false">`;
+const coin = pic('coin', 'coin');
 
-return { COLORS, mascot, ICON, top, coin };
+return { COLORS, mascot, ICON, top, src, pic, coin };
 })();
 const mjs_core_strokes_js = (() => {
 // 書き順の判定。座標は KanjiVG の 109×109 のます。
@@ -1578,17 +1583,14 @@ return { makeInput };
 const mjs_ui_rank_js = (() => {
 // ランクの画面：しるしの絵、ホームの札、レッスンの終わりの知らせ、ランクの画面。決まりは core/rank.js
 const { app, view, go, hear, L, low, acts, today } = mjs_ui_app_js;
-const { ICON, top } = mjs_ui_art_js;
+const { ICON, top, pic } = mjs_ui_art_js;
 const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { TIERS, TIER_NAME, rankInfo, peekRank } = mjs_core_rank_js;
 
 const COL = [['#c98447', '#8a5226'], ['#b9c4d0', '#6d7c8d'], ['#ffcf3f', '#b27a00'], ['#8fd8cf', '#2f8a80'], ['#8cc8ff', '#2b6fc2'], ['#c79bf2', '#7340b5'], ['#ff9d8a', '#c0342b']];
-const STAR = 'M0-10l2.900 6 6.600.9-4.800 4.600 1.200 6.500L0 4.900-5.900 8l1.200-6.500-4.800-4.600 6.600-.9z', st = (x, y, k) => `<path d="${STAR}" transform="translate(${x} ${y}) scale(${k})"/>`;
-const MARK = [st(50, 50, 1.9), st(35, 50, 1.45) + st(65, 50, 1.45), st(50, 35, 1.35) + st(33, 60, 1.35) + st(67, 60, 1.35), `<path d="M50 24L76 50 50 76 24 50z"/>`, '<path d="M34 30h32l12 15-28 33-28-33z"/><path d="M22 45h56M41 45l9 33 9-33-9-15z" fill="none" stroke="var(--d)" stroke-width="3"/>', '<path d="M24 68h52l5-36-18 13-13-21-13 21-18-13z"/>', `<path d="M24 74h52l5-32-18 11-13-19-13 19-18-11z"/>${st(50, 22, 1)}`];
 /** ランクのしるし。t が null なら、まだはかり中 */
 function emblem(t, cls = '') {
-  const [c, d] = t == null ? ['#efe6d4', '#a99c80'] : COL[t], wing = t >= 5 ? `<path d="M14 30Q-6 26-8 8Q6 16 16 16zM14 48Q-6 50-12 34Q4 38 14 34zM86 30Q106 26 108 8Q94 16 84 16zM86 48Q106 50 112 34Q96 38 86 34z" fill="${c}" stroke="${d}" stroke-width="3"/>` : '';
-  return `<svg class="emb ${cls}" viewBox="-14 -4 128 112" style="--d:${d}" role="img" aria-label="${t == null ? L('はかりちゅう', 'はかり中') : TIER_NAME[t]}">${wing}<path d="M50 2L90 14V54Q90 86 50 104Q10 86 10 54V14z" fill="${c}" stroke="${d}" stroke-width="5" stroke-linejoin="round"/><path d="M50 10L82 20V54Q82 80 50 95z" fill="#fff" opacity=".28"/><g fill="#fff" stroke="${d}" stroke-width="1.500">${t == null ? '<text x="50" y="68" text-anchor="middle" font-size="46" font-weight="800">？</text>' : MARK[t]}</g></svg>`;
+  return `<span class="emb ${cls}${t == null ? ' yet' : ` t${t}`}" role="img" aria-label="${t == null ? L('はかりちゅう', 'はかり中') : TIER_NAME[t]}">${pic(`rank-${t == null ? 0 : t + 1}`)}</span>`;
 }
 const subName = s => s === 'all' ? L('ぜんたい', '総合') : L(SUBJECTS[s].g, SUBJECTS[s].n);
 /** 次までの近さを言葉で */
@@ -1633,14 +1635,15 @@ return { emblem, subName, near, rankNews, rankNewsHtml, rankCard, spark };
 const mjs_ui_gold_js = (() => {
 // かしコインゴールドの画面：ホームの札、レッスンの終わりの知らせ、子のゴールドの画面と申し込み、親の承認と年間の金額。決まりは core/gold.js
 const { book, app, store, emit, view, go, L, acts, today, modal, toast, $ } = mjs_ui_app_js;
-const { ICON, top } = mjs_ui_art_js;
+const { ICON, top, pic } = mjs_ui_art_js;
 const { esc } = mjs_core_text_js;
 const { PARENTS } = mjs_core_log_js;
-const { goldInfo, goldSigns, goldBase, goldAsks, goldPin, stepYen, monthCap, yearFor, GOLD_DAYS, FIX, YEAR_MAX } = mjs_core_gold_js;
+const { goldInfo, goldSigns, goldBase, goldAsks, goldPin, stepYen, monthCap, yearFor, GOLD_DAYS, FIX, YEAR_MAX, goldBar } = mjs_core_gold_js;
 const { goalState } = mjs_core_path_js;
 
 /** ふつうのかしコイン（丸くて黄色）と見まちがえない、紺色の六角形 */
-const goldMark = `<svg class="gd" viewBox="0 0 48 52" aria-hidden="true"><path d="M24 2L45 14V38L24 50 3 38V14z" fill="#1d2b4f" stroke="#e0a92b" stroke-width="4" stroke-linejoin="round"/><path d="M24 9L39 17.500V34.500L24 43 9 34.500V17.500z" fill="none" stroke="#f7d774" stroke-width="1.500"/><text x="24" y="34" text-anchor="middle" font-size="22" font-weight="800" fill="#ffd95e">円</text></svg>`;
+/** 金塊か金のコイン */
+const goldPic = bar => pic(bar ? 'ingot' : 'gold-coins', 'gd');
 const N = n => n.toLocaleString('ja-JP'), yen = n => `${N(n)}${L('えん', '円')}`, NAME = 'かしコインゴールド', sm = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 const bar = (n, max) => `<span class="track gdt"><i style="width:${max ? Math.min(100, n / max * 100) : 0}%"></i></span>`;
 
@@ -1651,10 +1654,10 @@ function pinFor(kid, res, sec) {
 /** ホームの札。親が金額を入れるまでは出さない */
 function goldCard(kid) {
   const i = goldInfo(kid, today()); if (!i.on) return '';
-  return `<button class="card heroes gdcard" data-act="gold">${goldMark}<span><b>${NAME}</b><small>${L(`こんげつ ${yen(i.now.sum)}`, `今月 ${yen(i.now.sum)}`)}${i.asks.some(a => a.st === 'wait') ? L('　へんじまち', '　返事待ち') : ''}</small></span></button>`;
+  return `<button class="card heroes gdcard" data-act="gold">${goldPic(goldBar(i.now.sum))}<span><b>${NAME}</b><small>${L(`こんげつ ${yen(i.now.sum)}`, `今月 ${yen(i.now.sum)}`)}${i.asks.some(a => a.st === 'wait') ? L('　へんじまち', '　返事待ち') : ''}</small></span></button>`;
 }
 const WHY = { day: () => L('もくひょう たっせい', '目標達成'), map: () => L('マップが すすんだ', 'マップが進んだ'), test: () => L('テスト・なおし', 'テスト・直し') };
-const goldNews = (kid, { gold, fast }) => gold ? `<div class="rknews gdnews">${goldMark}<p>＋${yen(gold.add)}<small>${NAME}${gold.why.length ? `　${gold.why.map(w => WHY[w]()).join('・')}` : ''}${gold.sum >= gold.cap ? L('　こんげつは まんたん！', '　今月は満額！') : ''}</small></p></div>`
+const goldNews = (kid, { gold, fast }) => gold ? `<div class="rknews gdnews">${goldPic(goldBar(gold.add))}<p>＋${yen(gold.add)}<small>${NAME}${gold.why.length ? `　${gold.why.map(w => WHY[w]()).join('・')}` : ''}${gold.sum >= gold.cap ? L('　こんげつは まんたん！', '　今月は満額！') : ''}</small></p></div>`
   : fast && goldInfo(kid, today()).on ? `<p class="small">${L('つぎは もんだいを よんでから こたえよう。ゆっくりで いいよ。', '次は問題をよく読んでから答えよう。急いで押しただけの回は、ゴールドに数えないよ。')}</p>` : '';
 
 const ST = { wait: () => L('おうちの ひとに きいて いるよ', 'おうちの人の返事待ち'), ok: () => L('いいよ！ もうすぐ キッズバンクに はいるよ', '承認されたよ。もうすぐキッズバンクに入るよ'), paid: () => L('キッズバンクに はいったよ', 'キッズバンクに入金ずみ'), no: () => L('こんかいは みおくり。ゴールドは もどったよ', '今回は見送り。その分は元に戻ったよ') };
@@ -1663,7 +1666,7 @@ view('gold', el => {
   const live = i.now.b ? {} : goldBase(kid, app.content, T), x = { ...i.now, ...live }, full = x.cap > 0 && x.sum >= x.cap, s = stepYen(x), g = goalState(kid, T, app.grade), hit = !!kid.gold?.m[T.slice(0, 7)]?.d[T]?.hit, nextQ = x.q < 4 ? Math.ceil(x.b * (x.q + 1) / 4) - x.n : 0, waiting = i.asks.some(a => a.st === 'wait');
   const row = (icon, name, n, max, text) => `<li><span class="gi">${icon}</span><div><b>${name}<small>${n} / ${max}</small></b>${bar(n, max)}<small>${text}</small></div></li>`, plus = v => `<em>＋${yen(v)}</em>`, okText = L('まんてん！', '達成！');
   const picks = [...new Set([100, 500, 1000].filter(v => v < i.left)), i.left].filter(v => v > 0);
-  el.innerHTML = `${top(NAME)}<div class="page narrow gdpage"><section class="card gdtop">${goldMark}<div><p class="kicker">${L(`${+T.slice(5, 7)}がつに たまった ぶん`, `${+T.slice(5, 7)}月にたまった分`)}</p><h2>${yen(x.sum)}</h2>${x.cap ? `${bar(x.sum, x.cap)}<p class="small">${full ? L('こんげつは まんたん！ つづきは らいげつ。', '今月は満額！ 続きは来月。') : L(`こんげつは ${yen(x.cap)}まで たまるよ。`, `今月は${yen(x.cap)}までたまる。`)}</p>` : ''}</div></section>
+  el.innerHTML = `${top(NAME)}<div class="page narrow gdpage"><section class="card gdtop">${goldPic(goldBar(x.sum))}<div><p class="kicker">${L(`${+T.slice(5, 7)}がつに たまった ぶん`, `${+T.slice(5, 7)}月にたまった分`)}</p><h2>${yen(x.sum)}</h2>${x.cap ? `${bar(x.sum, x.cap)}<p class="small">${full ? L('こんげつは まんたん！ つづきは らいげつ。', '今月は満額！ 続きは来月。') : L(`こんげつは ${yen(x.cap)}まで たまるよ。`, `今月は${yen(x.cap)}までたまる。`)}</p>` : ''}</div></section>
     ${x.cap && !full ? `<h2>${L('なにを すると ふえる？', '何をすると増える？')}</h2><ul class="gdl">
       ${row(ICON.flag, L('もくひょうを やった ひ', '目標をやった日'), x.days, GOLD_DAYS, x.days >= GOLD_DAYS ? okText : hit ? L(`きょうは できた！ あしたも できるよ ${plus(s.day)}`, `今日は達成！ 明日もできる ${plus(s.day)}`) : g.left ? L(`きょうは あと ${g.left}かい ${plus(s.day)}`, `今日はあと${g.left}回 ${plus(s.day)}`) : L(`レッスンを もう1かい ${plus(s.day)}`, `レッスンをもう1回 ${plus(s.day)}`))}
       ${row(ICON.map, L('こんげつの レッスン', '今月のレッスン'), Math.min(x.n, x.b), x.b, x.q >= 4 ? okText : L(`あと ${nextQ}かい ${plus(s.map)}`, `あと${nextQ}回 ${plus(s.map)}`))}
@@ -1672,7 +1675,7 @@ view('gold', el => {
     ${i.asks.length ? `<h2>${L('こうかんの きろく', '交換の記録')}</h2><ul class="gdh">${[...i.asks].reverse().slice(0, 20).map(a => `<li class="${a.st}"><span>${sm(a.day)}</span><div><b>${yen(a.yen)}</b><small>${ST[a.st]()}</small>${[...a.ok, ...(a.st === 'no' ? a.no : [])].filter(d => d.text).map(d => `<small>${PARENTS[d.who]}「${esc(d.text)}」</small>`).join('')}</div></li>`).join('')}</ul>` : ''}
     <p class="small">${L('ヒーローを そだてる まるい かしコインとは べつだよ。', 'ヒーローを育てる丸いかしコインとは別のもの。ランクが上がっても、ゴールドは変わらないよ。')}</p></div>`;
   let busy = false;
-  acts(el, { back: () => go('home'), ask: async b => { const v = +b.dataset.v; if (busy) return; busy = true; const yes = await modal(`${goldMark}<h2>${L(`${yen(v)} こうかんする？`, `${yen(v)}を交換する？`)}</h2><p>${L('おうちの ひとに おねがいするよ。', 'おうちの人に申し込むよ。')}</p>`, [{ t: L('やめる', 'やめる'), v: false }, { t: L('おねがいする', '申し込む'), v: true, cls: 'main' }]); busy = false; if (!yes) return; const now = goldInfo(app.kid, today()); if (v > now.left || now.asks.some(a => a.st === 'wait')) return go('gold'); emit(app.kid, 'gold', { act: 'ask', yen: v }); go('gold'); } });
+  acts(el, { back: () => go('home'), ask: async b => { const v = +b.dataset.v; if (busy) return; busy = true; const yes = await modal(`${goldPic(goldBar(v))}<h2>${L(`${yen(v)} こうかんする？`, `${yen(v)}を交換する？`)}</h2><p>${L('おうちの ひとに おねがいするよ。', 'おうちの人に申し込むよ。')}</p>`, [{ t: L('やめる', 'やめる'), v: false }, { t: L('おねがいする', '申し込む'), v: true, cls: 'main' }]); busy = false; if (!yes) return; const now = goldInfo(app.kid, today()); if (v > now.left || now.asks.some(a => a.st === 'wait')) return go('gold'); emit(app.kid, 'gold', { act: 'ask', yen: v }); go('gold'); } });
 });
 
 /* ---- 親の画面 ---- */
@@ -1724,7 +1727,35 @@ function goldActs(kid, pane, again) {
   };
 }
 
-return { goldMark, pinFor, goldCard, goldNews, waitCount, goldPane, goldActs };
+return { goldPic, pinFor, goldCard, goldNews, waitCount, goldPane, goldActs };
+})();
+const mjs_ui_treasure_js = (() => {
+// お宝：敵をたおした後に宝箱を見つけ、開けると、その回にもらった分が出てくる。
+//   中身はくじではない。かしコインゴールド（金塊）は core/gold.js で決まった分だけ、コインはレッスンでもらった分だけ。どちらも無い回は、箱も出ない
+const { L, $ } = mjs_ui_app_js;
+const { coin, pic } = mjs_ui_art_js;
+const { goldNews } = mjs_ui_gold_js;
+const { goldBar } = mjs_core_gold_js;
+const { play } = mjs_ui_sound_js;
+
+function treasure(kid, r, coins) {
+  if (!r.gold && !coins) return goldNews(kid, r);
+  const bar = r.gold && goldBar(r.gold.add); // 100円以上は金塊、少ない時は金のコイン
+  return `<section class="tre${r.gold ? ' rich' : ''}" data-tre>
+    <button class="trebox" data-open aria-label="${L('たからばこを あける', '宝箱を開ける')}"><span class="ray"></span>${pic('chest', 'shut')}${pic('chest-open', 'wide')}<span class="flash"></span>${pic(!r.gold ? 'coin' : bar ? 'ingot' : 'gold-coins', bar ? 'prize bars' : 'prize')}<span class="cs">${Array.from({ length: Math.min(5, coins) }, (_, i) => `<i style="--i:${i}">${coin}</i>`).join('')}</span></button>
+    <p class="trehint" aria-live="polite">${L('おたからを みつけた！ おして あけよう', 'お宝を見つけた！ 押して開けよう')}</p>
+    <div class="treout">${r.gold ? `<p class="kicker">${bar ? L('きんかいを みつけた！', '金塊を見つけた！') : L('きんの コインを みつけた！', '金のコインを見つけた！')}</p>` : ''}${r.gold ? goldNews(kid, r) : ''}${coins ? `<p class="trec">${coin} ${L('かしコイン', 'かしコイン')} ＋${coins}</p>` : ''}</div>${r.gold ? '' : goldNews(kid, r)}</section>`;
+}
+/** 流れ（約2.4秒。style.css の「お宝」と時間を合わせる）：ゆれて光る → 開く → まぶしく光って宝箱が消える → コインか金塊だけが残る。
+ * 押すと開く。押さなくても、少し待つと自分で開く（見落とさないように） */
+function treasureActs(stage, onOpen) {
+  const t = $(stage, '[data-tre]'); if (!t) return;
+  const quick = matchMedia('(prefers-reduced-motion:reduce)').matches, later = (f, ms) => setTimeout(() => t.isConnected && f(), quick ? 0 : ms);
+  const open = () => { if (!t.isConnected || t.classList.contains('open')) return; t.classList.add('open'); $(t, '.trehint').textContent = ''; $(t, '[data-open]').disabled = true; play('stroke'); later(() => play('ok'), 700); later(() => { play('done'); onOpen(); }, 1600); };
+  $(t, '[data-open]').onclick = open; setTimeout(open, quick ? 0 : 6000);
+}
+
+return { treasure, treasureActs };
 })();
 const mjs_core_story_js = (() => {
 // ヒーローと敵の名前・強化・おまけシーン。書き方は問題文と同じ（{漢字|かんじ}）。小1・小2は g1、ほかは g5 の方を出す。
@@ -1745,13 +1776,13 @@ const CAST = {
   king: { n: 'ホウルガおう', high: 'ホウルガ王', c: '#7d2338' },
   moyan: { n: 'ドクター・モヤン', c: '#5b3f8c' },
 };
-const FOE_NAME = { kazu: 'カズモヤ', katachi: 'カタチモヤ', moji: 'モジモヤ', yomi: 'ヨミモヤ', naze: 'ナゼモヤ', fushigi: 'フシギモヤ', doko: 'ドコドコモヤ', itsu: 'イツモヤ', abc: 'エービーモヤ', kiku: 'キクモヤ', wasure: 'ワスレモヤ', ukkari: 'ウッカリモヤ', moyan: 'ドクター・モヤン' };
+const FOE_NAME = { kazu: 'カズロイド', katachi: 'カタチロイド', moji: 'モジロイド', yomi: 'ヨミロイド', naze: 'ナゼロイド', fushigi: 'フシギロイド', doko: 'ドコロイド', itsu: 'イツロイド', abc: 'エービーロイド', kiku: 'キクロイド', wasure: 'ワスレロイド', ukkari: 'ウッカリロイド', moyan: 'ドクター・モヤン' };
 const FOE_MARK = { kazu: '1', katachi: '△', moji: 'あ', yomi: '本', naze: '?', fushigi: '!', doko: '〒', itsu: '時', abc: 'A', kiku: '♪', wasure: '…', ukkari: '×' };
 
 const g = 'gianote', f = 'fuderia', p = 'pitariku', c = 'chizuma', h = 'hello', k = 'kokemaru', o = 'king', m = 'moyan';
 /** 目標に届いた日の順に出る。小1の20話には、小1に来るヒーローだけが出る */
 const SCENES = { low: [
-  [[g, 'きょうの きりも はれたね！'], [f, 'そらが あおいと、じも きれいに かけるよ。'], [k, 'おなか すいたなあ。おにぎり、たべる？']],
+  [[g, 'わるい ロボを やっつけたね！'], [f, 'ロボの なかの ひらめきの こも、おうちに かえれたよ。'], [k, 'おなか すいたなあ。おにぎり、たべる？']],
   [[k, 'ぼくの あたまの はな、また ふえたよ。'], [f, 'かわいい！ ぼうし みたいだね。'], [g, 'かぞえて みよう。いち、に、さん……10こ！']],
   [[m, '……しつもんの ない せかいなら、だれも かなしく ならない。'], [f, 'だれの こえだろう？'], [k, 'すこし、さびしそうな こえだったね。']],
   [[g, 'あたらしい どうぐを つくったよ！'], [k, 'これは なあに？'], [g, 'おにぎりを さんかくに する きかい！']],
@@ -1759,12 +1790,12 @@ const SCENES = { low: [
   [[o, 'わたしは ホウルガおう。きみの きろくを みて いるぞ。'], [g, 'てきなの？ みかたなの？'], [o, 'どちらでも ない。きのうの きみに かって みせよ。']],
   [[k, 'まちがえた もんだいは、ぼくが だいじに もって おくね。'], [f, 'あした もういちど やって みるんだね。'], [k, 'うん。いわは わすれないんだ。']],
   [[g, 'ジェットで とんだら、くもに ぶつかった！'], [f, 'だいじょうぶ？'], [g, 'ふわふわ だったよ。もう 1かい いこうかな。']],
-  [[m, 'むかし、わたしも てを あげて きいた ことが ある。'], [m, 'でも……みんなに わらわれた。'], [k, 'そうか。それで きりを つくったんだね。']],
+  [[m, 'むかし、わたしも てを あげて きいた ことが ある。'], [m, 'でも……みんなに わらわれた。'], [k, 'そうか。それで わるい ロボを つくったんだね。']],
   [[f, 'きいて わらわれたら、かなしいよね。'], [g, 'ぼくは しつもん だいすき。あたまの はぐるまが まわるから！'], [k, 'モヤンにも おしえて あげたいな。']],
   [[o, 'チェスの こまが 1つ たりない。'], [k, 'ごめん。ぼくの せなかに のってた。'], [o, 'ふむ。よい ばしょを みつけた こまだ。']],
   [[f, 'おおきな ふでを あらうのは たいへん。'], [g, 'まわる あらいきを つくったよ！'], [f, 'すごい！ ……でも、すみで まっくろだよ。']],
   [[k, 'みんなで ひるねを しよう。'], [g, 'ロボも ねるの？'], [k, 'めを とじるだけで いいんだよ。すう、すう。']],
-  [[m, 'また きりが はれて いる……。'], [m, 'あの こは、わからなくても やめないのか。'], [f, 'モヤン、みて いて くれたんだね。']],
+  [[m, 'また わたしの ロボが まけた……。'], [m, 'あの こは、わからなくても やめないのか。'], [f, 'モヤン、みて いて くれたんだね。']],
   [[g, '10を つくると、けいさんが はやく なるよ。'], [k, 'ぼくは ゆびが 10ぽん。'], [f, 'わたしも！ みんな おなじだね。']],
   [[o, 'はやさだけが つよさでは ない。'], [f, 'じゃあ、つよさって なに？'], [o, 'もういちど やって みる こと。それが いちばん つよい。']],
   [[k, 'モヤンに おはなを あげて きたよ。'], [g, 'なんて いってた？'], [k, 'なにも。でも、すてないで もって いったよ。']],
@@ -1772,21 +1803,21 @@ const SCENES = { low: [
   [[m, '……ひとつだけ、きいても いいか。'], [f, 'もちろん！ なんでも きいて。'], [m, 'どうして きみたちは、わらわないんだ。']],
   [[k, 'しつもんは、わらう ものじゃ ないからね。'], [g, 'いっしょに かんがえる ものだよ！'], [m, '……また くる。こんどは ノートを もって。']],
 ], high: [
-  [[g, '本日のきり、すべて消えました。気温も{快調|かいちょう}です。'], [p, 'ロボなのに、うれしそうじゃん。'], [g, 'うれしい時は、歯車が3回多く回るのです。']],
+  [[g, '本日の悪いロボ、すべて止めました。気温も{快調|かいちょう}です。'], [p, 'お前もロボなのに、うれしそうじゃん。'], [g, 'うれしい時は、歯車が3回多く回るのです。']],
   [[c, 'みんな、けがはないか。'], [h, 'だいじょうぶ。でもコケマルがいない。'], [k, 'ここだよ。鳥が頭で休んでるから、動けないんだ。']],
-  [[m, '分からないことがあるから、人はきずつく。'], [m, 'ならば、{質問|しつもん}のない世界にすればいい。'], [f, '今の声……どこか、さびしそうだった。']],
+  [[m, '分からないことがあるから、人はきずつく。'], [m, 'わがロボ{軍団|ぐんだん}で、{質問|しつもん}のない世界にする。'], [f, '今の声……どこか、さびしそうだった。']],
   [[p, 'かべを走ってたら、友達のなべがくっついてきた。'], [h, 'それ、じ石のくつのせいでしょ。'], [p, '中身はカレーだった。こぼしてないぜ。']],
   [[o, 'われはホウルガ王。{記録|きろく}を集める者だ。'], [c, '{敵|てき}なのか？'], [o, 'どちらでもない。昨日の自分に{挑|いど}む者を、待っている。']],
   [[f, '「風」と書いたら、本物の風がふいたの。'], [g, 'では「電気」と書いてください。{充電|じゅうでん}が切れそうです。'], [f, '字の勉強をしておいてよかった！']],
   [[h, '海の向こうの友達に、Hello って言ってみた。'], [k, '何て返ってきた？'], [h, 'Hello！ 一言で、つながっちゃった。']],
   [[p, 'なあチズマ、道にまよったことある？'], [c, 'ある。地図を持っていてもまよう。'], [c, 'だから、立ち止まって方角を見るんだ。']],
   [[m, '昔、教室で手をあげた。「なぜですか」と。'], [m, '返ってきたのは、{笑|わら}い声だった。'], [k, 'モヤンは、もともと{質問|しつもん}が好きだったんだね。']],
-  [[g, 'きりの成分を調べました。98%が「分からない」です。'], [h, '残りの2%は？'], [g, '「でも、知りたい」でした。']],
+  [[g, '悪いロボの{頭脳|ずのう}を調べました。98%が「分からない」です。'], [h, '残りの2%は？'], [g, '「でも、知りたい」でした。']],
   [[o, 'ルークのこまが1つ足りぬ。'], [k, 'あ、ぼくの{背中|せなか}にのってた。'], [o, '……そこは良い場所だ。しばらく{預|あず}ける。']],
   [[p, 'まちがえた問題って、見たくないよな。'], [k, 'ぼくが持っておくよ。軽くなったら、また{渡|わた}すね。'], [p, 'お前、本当に力持ちだな。']],
   [[c, '川ぞいの古い地図を見つけた。'], [f, 'ここ、昔はぬまだったって書いてある。'], [c, '地名は、昔の人からの手紙なんだ。']],
   [[h, 'ギアノート、歌ってみて。'], [g, 'ピ、ピポ、ピー。'], [h, 'いいね！ 次の曲に入れよう。']],
-  [[m, '何度きりを出しても、あの子は続ける。'], [m, '分からないのに、なぜ……。'], [f, 'モヤン、今のは{質問|しつもん}だよ。']],
+  [[m, '何度ロボを送っても、あの子は続ける。'], [m, '分からないのに、なぜ……。'], [f, 'モヤン、今のは{質問|しつもん}だよ。']],
   [[o, '急ぐ者は多い。もう一度やる者は少ない。'], [p, 'オレ、もう一度やるのは{得意|とくい}だぜ。失敗が多いから。'], [o, 'それを強さとよぶのだ。']],
   [[k, 'モヤンに花をとどけてきたよ。'], [c, '一人で行ったのか。何か言っていたか？'], [k, '何も。でも、本にはさんでくれた。']],
   [[p, 'みんなのとっておきのわざ、名前を決めようぜ！'], [f, '長いと、言う間に終わっちゃうよ。'], [k, 'じゃあ「えい」で。']],
@@ -1800,13 +1831,13 @@ return { CAST, FOE_NAME, FOE_MARK, SCENES, sceneFor };
 })();
 const mjs_ui_battle_js = (() => {
 // たたかいの絵と、おまけシーン、ヒーローの画面。決まりは core/hero.js、名前とお話は core/story.js。
-//   人物の絵は app/art/*.webp（画像生成 AI の Higgsfield で作ったものを tools/art-cut.py で切りぬいた）。敵・光・わざは、ここの SVG
+//   人物の絵は app/art/*.webp（画像生成 AI の Higgsfield で作ったものを tools/art-cut.py で切りぬいた）。敵のロボット・背景は手元の FLUX.2 klein で作り、tools/art-icon.py でぬいた。光・わざは、ここの SVG
 const { app, emit, view, go, hear, L, low, $, acts, modal, today } = mjs_ui_app_js;
-const { ICON, coin, top } = mjs_ui_art_js;
+const { ICON, coin, top, src, pic } = mjs_ui_art_js;
 const { speak, canSpeak, soundState, play } = mjs_ui_sound_js;
 const { renderText, speechText } = mjs_core_text_js;
 const { heroInfo, heroFor, teamFor, teamReady, peekHero, nextPart, raceTarget, foeFor, PART_COST, STAGE_LV, HELPER, HERO_OF } = mjs_core_hero_js;
-const { CAST, FOE_NAME, FOE_MARK, sceneFor } = mjs_core_story_js;
+const { CAST, FOE_NAME, sceneFor } = mjs_core_story_js;
 const { subjectsFor } = mjs_core_content_js;
 const { nextLesson, raceStep } = mjs_core_path_js;
 const { TIER_NAME, rankGoal } = mjs_core_rank_js;
@@ -1815,7 +1846,6 @@ const { SUBJECTS } = mjs_core_content_js;
 /** たたかいの演出を出すか（親の設定） */
 const fx = () => app.kid?.settings.battle !== false;
 const castName = id => L(CAST[id].n, CAST[id].high || CAST[id].n);
-const src = id => globalThis.__DATA__?.art?.[id] || `art/${id}.webp`;
 const heroPic = id => img(id);
 const img = id => `<img src="${src(id)}" alt="" draggable="false">`;
 
@@ -1851,14 +1881,14 @@ function heroFig(id, { stage = 1, part = 0, flip = false } = {}) {
 /** 進化した時：前のすがたから、新しいすがたへ（1秒以内） */
 const evoNews = () => news.hero.find(u => u.evolved);
 const evoScene = u => `<div class="evo" style="--hc:${CAST[u.id].c}" role="img" aria-label="${castName(u.id)} ${L('しんか', '進化')}"><span class="was">${heroFig(u.id, { stage: u.stage - 1 })}</span><svg class="to" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l9 8-9 8zM12 4l9 8-9 8z" fill="#f0a400"/></svg><span class="now"><svg class="flash" viewBox="-100 -100 200 200" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<path d="M-6-40L0-98L6-40z" transform="rotate(${30 * i})" fill="#ffd34d"/>`).join('')}</svg>${heroFig(u.id, { stage: u.stage })}</span></div>`;
-const FOG = { sansu: ['#8b7fd0', '#5d4fa8'], kokugo: ['#b07ac9', '#7d4699'], rika: ['#6f9fc4', '#3f6f97'], shakai: ['#a59168', '#74603a'], eigo: ['#c97a98', '#96486a'], other: ['#8fa07e', '#5f7050'] };
-const FOG_OF = { kazu: 'sansu', katachi: 'sansu', moji: 'kokugo', yomi: 'kokugo', naze: 'rika', fushigi: 'rika', doko: 'shakai', itsu: 'shakai', abc: 'eigo', kiku: 'eigo', wasure: 'other', ukkari: 'other', moyan: 'sansu' };
-/** 敵。きり（fog）がうすくなり、最後に晴れると、中から「ひらめきの子」が出てくる */
+const SHIELD = `<svg viewBox="0 -4 100 104" aria-hidden="true"><g class="shield"><path d="M50 0L92 24V72L50 98L8 72V24z" fill="#bfe6ff" opacity=".55"/><path d="M50 0L92 24V72L50 98L8 72V24z" fill="none" stroke="#3b8fc4" stroke-width="4"/></g></svg>`;
+/** 敵がいる場所（背景） */
+const PLACE = { kazu: 'sansu', katachi: 'sansu', moji: 'kokugo', yomi: 'kokugo', naze: 'rika', fushigi: 'rika', doko: 'shakai', itsu: 'shakai', abc: 'eigo', kiku: 'eigo', wasure: 'other', ukkari: 'other', moyan: 'other' };
+/** 敵。モヤンが「わからない」のきりで動かしているロボット。たおすと、中から「ひらめきの子」（buddy）が出てくる。モヤンだけは、まわりのきり（fog）が晴れる */
 function foeFig(id) {
-  const [a, b] = FOG[FOG_OF[id]], boss = id === 'moyan', odd = /katachi|yomi|fushigi|itsu|kiku|ukkari/.test(id);
-  const fog = `<g class="fog"><g fill="${b}"><circle cx="28" cy="66" r="20"/><circle cx="72" cy="66" r="20"/><circle cx="50" cy="${odd ? 38 : 34}" r="${odd ? 30 : 27}"/><path d="M12 72q8 18 16 8 8 16 18 4 8 14 18 0 10 10 24-12z"/>${odd ? '<path d="M26 22q-6-14 2-18 0 10 12 12zM74 22q6-14-2-18 0 10-12 12z"/>' : '<path d="M50 12q-12-12 4-14-4 8 8 12z"/>'}</g><g fill="${a}"><circle cx="32" cy="62" r="16"/><circle cx="68" cy="62" r="16"/><circle cx="50" cy="42" r="24"/></g>${boss ? '' : `<g class="eyes"><ellipse cx="40" cy="44" rx="6" ry="${odd ? 5 : 7.500}" fill="#fff"/><ellipse cx="60" cy="44" rx="6" ry="${odd ? 5 : 7.500}" fill="#fff"/><circle cx="39" cy="46" r="2.800" fill="#1d2b4f"/><circle cx="59" cy="46" r="2.800" fill="#1d2b4f"/></g><path d="M44 57q6 ${odd ? -5 : 5} 12 0" fill="none" stroke="#1d2b4f" stroke-width="2.600" stroke-linecap="round"/><circle cx="50" cy="77" r="12" fill="#fff" opacity=".92"/><text x="50" y="82.500" text-anchor="middle" font-size="16" font-weight="800" fill="${b}">${FOE_MARK[id]}</text>`}</g>`;
-  const kid = boss ? '' : `<g class="buddy"><g class="shine" stroke="#ffbe1a" stroke-width="5" stroke-linecap="round">${[0, 45, 90, 135, 180, 225, 270, 315].map(r => `<path d="M50 10v-7" transform="rotate(${r} 50 50)"/>`).join('')}</g><circle cx="50" cy="50" r="30" fill="#ffd84f" stroke="#e79b00" stroke-width="3"/><path d="M37 46q4-6 8 0M55 46q4-6 8 0" fill="none" stroke="#1d2b4f" stroke-width="3" stroke-linecap="round"/><path d="M42 56q8 11 16 0z" fill="#c2185b" stroke="#1d2b4f" stroke-width="2" stroke-linejoin="round"/><circle cx="33" cy="56" r="3.500" fill="#ff8f6b"/><circle cx="67" cy="56" r="3.500" fill="#ff8f6b"/></g>`;
-  return `<span class="ff${boss ? ' boss flip' : ''}">${boss ? img('moyan') : ''}<svg viewBox="0 -4 100 104" aria-hidden="true">${kid}${fog}<g class="shield"><path d="M50 0L92 24V72L50 98L8 72V24z" fill="#bfe6ff" opacity=".55"/><path d="M50 0L92 24V72L50 98L8 72V24z" fill="none" stroke="#3b8fc4" stroke-width="4"/></g></svg></span>`;
+  if (id !== 'moyan') return `<span class="ff bot">${pic('buddy', 'buddy')}${pic(`foe-${id}`, 'fog')}${SHIELD}</span>`;
+  const [a, b] = ['#8b7fd0', '#5d4fa8'];
+  return `<span class="ff boss flip">${pic('moyan')}<svg viewBox="0 -4 100 104" aria-hidden="true"><g class="fog"><g fill="${b}"><circle cx="28" cy="66" r="20"/><circle cx="72" cy="66" r="20"/><circle cx="50" cy="34" r="27"/><path d="M12 72q8 18 16 8 8 16 18 4 8 14 18 0 10 10 24-12z"/></g><g fill="${a}"><circle cx="32" cy="62" r="16"/><circle cx="68" cy="62" r="16"/><circle cx="50" cy="42" r="24"/></g></g></svg>${SHIELD}</span>`;
 }
 /**
  * たたかいの1場面（1秒以内）。act: ready むかいあう / hit 攻撃 / guard 敵が身を守る / clear きりが晴れる / still 晴れた後
@@ -1866,7 +1896,7 @@ function foeFig(id) {
  */
 function battle(kid, { hero, foe, act = 'ready', from = 1, to = from, big = false, name = '' }) {
   const team = [].concat(hero), lead = heroInfo(kid, team[0]), shots = act === 'hit' || act === 'clear' ? team.length > 1 ? team : Array(lead.part > 1 ? 2 : 1).fill(team[0]) : [];
-  return `<div class="bt a-${act}${big ? ' big' : ''}${team.length > 1 ? ' team' : ''} pw${lead.part}" style="--m0:${from};--m1:${act === 'clear' || act === 'still' ? 0 : to}" role="img" aria-label="${name || `${team.map(castName).join('、')}と ${FOE_NAME[foe]}`}">
+  return `<div class="bt a-${act}${big ? ' big' : ''}${team.length > 1 ? ' team' : ''} pw${lead.part}" style="background-image:url(${src(`bg-${PLACE[foe]}`)});--m0:${from};--m1:${act === 'clear' || act === 'still' ? 0 : to}" role="img" aria-label="${name || `${team.map(castName).join('、')}と ${FOE_NAME[foe]}`}">
     <span class="hs">${team.map(id => { const i = heroInfo(kid, id); return heroFig(id, { ...i, flip: true }); }).join('')}</span>${foeFig(foe)}
     ${shots.map((id, i) => `<svg class="shot" viewBox="-12 -12 24 24" style="--i:${i};color:${lead.part ? '#f0a800' : CAST[id].c}" aria-hidden="true">${MOTIF[id]}</svg>`).join('')}${shots.length ? `<svg class="burst" viewBox="-50 -50 100 100" aria-hidden="true">${Array.from({ length: lead.part > 2 ? 16 : 8 }, (_, i) => `<path d="M0-18V-${i % 2 ? 34 : 44}" transform="rotate(${360 / (lead.part > 2 ? 16 : 8) * i})" stroke="${i % 2 ? '#ffd34d' : CAST[team[0]].c}" stroke-width="6" stroke-linecap="round"/>`).join('')}</svg>` : ''}</div>`;
 }
@@ -1942,7 +1972,8 @@ const { nextLesson, lessonFor, lessonMinutes, goalState } = mjs_core_path_js;
 const { SUBJECTS } = mjs_core_content_js;
 const { heroFor, foeFor } = mjs_core_hero_js;
 const { rankNews, rankNewsHtml } = mjs_ui_rank_js;
-const { pinFor, goldNews } = mjs_ui_gold_js;
+const { pinFor } = mjs_ui_gold_js;
+const { treasure, treasureActs } = mjs_ui_treasure_js;
 const { testDup } = mjs_core_gold_js;
 const { FOE_NAME } = mjs_core_story_js;
 const { fx, battle, foeFig, news, levelNews, evoNews, evoScene, kingLine, bossTeam, isTeam, omake, omakeCard, heroPic, castName } = mjs_ui_battle_js;
@@ -2116,11 +2147,11 @@ view('play', async (el, { plan, back, unit, kind }) => {
   /** レッスンの終わり。goal はちょうど今日の目標に届いた時 */
   function lessonFinish(goal, r) {
     const g = goalState(kid, today(), app.grade), got = kid.coins - start.coins, early = goal && g.n < g.max;
-    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}${goldNews(kid, r)}${rankNewsHtml()}
+    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}${treasure(kid, r, got)}${rankNewsHtml()}
       <p class="lead">${goal ? early ? L('10ぷん がんばったね！ ここで おしまいで いいよ。', '10分がんばったから、ここで達成！ 終わりにしていいよ。') : L('ここで おしまいで いいよ。やりたい ひとは もう1かい！', 'ここで終わりにしていいよ。やりたい人は、もう1回！') : g.reached ? L('もくひょうの あとも がんばったね！', '目標のあとも、がんばったね！') : L(`もくひょうまで あと ${g.left}かい。`, `目標まであと${g.left}回。`)}</p>
       <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>${show ? levelNews(kid, lead) : ''}${goal ? omakeCard(kid) : ''}${coinNote()}
       </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${g.reached ? L('もう1かい', 'もう1回') : L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
-    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); $(stage, '[data-omake]')?.addEventListener('click', () => omake(kid)); scrollTo(0, 0);
+    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); $(stage, '[data-omake]')?.addEventListener('click', () => omake(kid)); treasureActs(stage, bar); scrollTo(0, 0);
   }
   el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) speak(b.dataset.say, b.closest('[lang^=ja]') ? 'ja-JP' : 'en-US', .85); });
   intro();
@@ -2442,7 +2473,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     pane.querySelectorAll('[data-now]').forEach(x => { x.onchange = () => { emit(kid, 'set', { k: 'now.' + x.dataset.now, v: nowSetting(kid, app.content.units.find(u => u.unitId === x.value), T), who: s.viewer }); toast('変えました'); }; });
   } else {
     pane.innerHTML = `<div class="cols"><div class="card"><h2>ほかの端末とつなぐ</h2><p class="syncline">${syncLine()}</p>${linkForm()}<div class="btns"><button class="btn main" data-act="link">${s.link ? 'つなぎ直す' : 'つなぐ'}</button>${s.link ? '<button class="btn" data-act="sync">今すぐそろえる</button><button class="btn" data-act="cut">つなぐのをやめる</button>' : ''}</div><p class="small">つなぐと、名前・問題と答え・評価が受け口に送られます。</p></div><div class="card"><h2>記録の控え</h2><p>${book.volatile ? '<b>この開き方では記録が残りません。</b>' : `この端末に ${book.log.size}件の記録があります。`}月に1回くらい、控えを書き出しておくと安心です。</p><p class="small">前に書き出した日：${s.exportedAt || 'まだ'}</p><div class="btns"><button class="btn main" data-act="exp">控えを書き出す</button><button class="btn" data-act="imp">控えを読み込む</button></div></div><div class="card"><h2>ホーム画面に追加（iPhone・iPad）</h2><p>Safari の共有ボタン →「ホーム画面に追加」。通信がなくても使えます。追加しないで長く開かないと、Safari が記録を消すことがあります。</p><p><b>親のスマホ</b>では <a href="oya.html">おうちの人だけの入口</a> を開いてから追加してください。</p></div>
-      <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・プログラムと、敵や図の絵は、このアプリのために作ったものです。ヒーロー、ホウルガ王、ドクター・モヤンの絵は、画像生成 AI（Higgsfield）で作り、背景をぬいて一部を直したものです。読み上げは端末の声を使います。</p></div></div>`;
+      <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・プログラムと、敵や図の絵は、このアプリのために作ったものです。ヒーロー、ホウルガ王、ドクター・モヤンの絵は、画像生成 AI（Higgsfield）で作り、背景をぬいて一部を直したものです。敵のロボット、背景、ランクの印、コイン、宝箱、アプリのアイコンは、画像生成 AI（FLUX.2 klein）で作りました。読み上げは端末の声を使います。</p></div></div>`;
   }
   acts(el, { ...(tab === 'gold' ? goldActs(kid, pane, again) : {}),
     back: () => go('who'), viewer: () => go('viewer'), kid: b => again({ id: b.dataset.id, day: undefined }), tab: b => again({ tab: b.dataset.t, day: undefined }), day: b => go('parent', { tab: 'days', id, day: b.dataset.d }), alldays: () => again({ day: undefined }), only: b => again({ only: b.dataset.v === '1' }), exp: exportFile, imp: importFile,
