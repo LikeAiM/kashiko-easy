@@ -135,18 +135,22 @@ function dueKeys(kid, today) {
 }
 /** 計算練習などを含む、その単元で「ひととおりやった」とみなす問題の数 */
 function practiceSize(unit) { return unit.practice.reduce((s, q) => s + (q.generator ? (q.count || 5) : 1), 0); }
+/** まとめテストを受けてよい日か。受け直しは、次の日から、直しがすんだ後 */
+function testGate(kid, unit, today) {
+  const last = peekUnit(kid, unit.unitId).tests.at(-1); if (!unit.tests.length || isFinished(kid, unit)) return false;
+  return !last || (last.d < today && !Object.entries(kid.q).some(([k, r]) => r.box === 0 && r.due && unit.questions.some(q => q.id === k.split('#')[0])));
+}
+/** テストの結果で単元が終わったか。3回受けたら先へ進む（まちがいは出し直しで残る） */
+const testResult = (unit, tests) => tests.some(t => t.score >= t.total * TEST_PASS) || tests.length >= 3;
 function readyForTest(kid, unit, today) {
-  const u = peekUnit(kid, unit.unitId); if (!unit.tests.length || isFinished(kid, unit)) return false;
-  const last = u.tests.at(-1);
-  if (last && last.d >= today) return false;
-  if (last && Object.entries(kid.q).some(([k, r]) => r.box === 0 && r.due && unit.questions.some(q => q.id === k.split('#')[0]))) return false; // 直しがすんでから
+  const u = peekUnit(kid, unit.unitId); if (!testGate(kid, unit, today)) return false;
   const size = practiceSize(unit);
   return u.seen >= size || (u.level >= 2 && u.seen >= Math.min(20, size));
 }
 function isFinished(kid, unit) {
   const u = peekUnit(kid, unit.unitId);
   if (!unit.tests.length) return u.seen >= practiceSize(unit) && u.seen > 0;
-  return u.tests.some(t => t.score >= t.total * TEST_PASS) || u.tests.length >= 3; // 3回受けたら先へ進む（まちがいは出し直しで残る）
+  return testResult(unit, u.tests);
 }
 /** 0〜1 */
 function unitProgress(kid, unit) {
@@ -156,8 +160,8 @@ function unitProgress(kid, unit) {
 }
 function addTest(kid, unitId, score, total, now = new Date()) { unitState(kid, unitId).tests.push({ d: dayKey(now), score, total }); }
 function rate(kid, days) {
-  const t = { sec: 0, n: 0, ok: 0, coins: 0, active: 0, sub: {} };
-  for (const k of days) { const d = kid.days[k]; if (!d) continue; t.sec += d.sec; t.n += d.n; t.ok += d.ok; t.coins += d.coins; if (d.n) t.active++;
+  const t = { sec: 0, n: 0, ok: 0, coins: 0, active: 0, les: 0, sub: {} };
+  for (const k of days) { const d = kid.days[k]; if (!d) continue; t.sec += d.sec; t.n += d.n; t.ok += d.ok; t.coins += d.coins; t.les += d.les?.length || 0; if (d.n) t.active++;
     for (const [s, v] of Object.entries(d.sub)) { const x = t.sub[s] ||= { n: 0, ok: 0 }; x.n += v.n; x.ok += v.ok; } }
   return t;
 }
@@ -166,15 +170,19 @@ function weakUnits(kid, content) {
   return Object.entries(kid.units).map(([id, u]) => ({ unit: content.unit(id), n: u.n, rate: u.n ? u.ok / u.n : 1 })).filter(x => x.unit && x.n >= 5 && x.rate < .75).sort((a, b) => a.rate - b.rate);
 }
 
-return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, dayState, record, dueKeys, practiceSize, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
+return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, dayState, record, dueKeys, practiceSize, testGate, testResult, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
 })();
 const mjs_core_log_js = (() => {
 // 記録のもと。1つ1つのできごとを、消さずに足していく。今の状態（進み具合・コイン・間違い直しの日）は、これを順に当てはめれば作り直せる。
-//   type: kid 名前と学年 / set 設定 / start・end 学習の始まりと終わり / lesson 説明 / answer 1問 / step 単元の区切り / test まとめテスト / write 書き順の練習 / mark 親の評価
-const { newKid, record, unitState, dayState, addTest } = mjs_core_progress_js;
+//   type: kid 名前と学年 / set 設定 / start・end 学習の始まりと終わり（les があれば1回のレッスン。daily は前の形の「きょうの学習」） / lesson 説明 / answer 1問 / step 単元の区切り / test まとめテスト / write 書き順の練習 / mark 親の評価
+const { newKid, record, unitState, dayState, addTest, TEST_PASS } = mjs_core_progress_js;
 const { dayKey, addDays } = mjs_core_dates_js;
 
 const TYPES = ['kid', 'set', 'start', 'end', 'lesson', 'answer', 'step', 'test', 'write', 'mark'];
+const LES = ['learn', 'drill', 'challenge', 'test', 'bonus'], GOAL_SEC = 600;
+const SUBS = ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'];
+/** レッスンの印 { k 種類, u 単元, s 教科, b ボーナスの中身, goal その日の目標 [回数, 10分をこえた時の回数] } */
+const okLes = l => l == null || (LES.includes(l.k) && (l.u == null || /^[\w-]{3,60}$/.test(l.u)) && (l.s == null || SUBS.includes(l.s)) && Array.isArray(l.goal) && l.goal.length === 2 && l.goal.every(n => Number.isInteger(n) && n > 0));
 const PARENTS = { papa: 'おとうちゃん', mama: 'おかあちゃん' };
 let seq = 0;
 /** 重ならない番号：端末＋時刻＋通し番号＋でたらめな字 */
@@ -191,6 +199,7 @@ function validEvent(e) {
     case 'kid': return e.gone === true || (typeof e.name === 'string' && e.name.length <= 20 && Number.isInteger(e.entry) && ['sun', 'sky', 'pink', 'leaf'].includes(e.color));
     case 'set': return typeof e.k === 'string' && /^(coinCap|sound|(ahead|now)\.(kokugo|sansu|rika|shakai|eigo))$/.test(e.k);
     case 'answer': return typeof e.key === 'string' && typeof e.unitId === 'string' && ['ok', 'hint', 'ng', 'free'].includes(e.result) && ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'].includes(e.subject) && !!e.q && typeof e.q.prompt === 'string' && short(e.said, 2000) && Number.isFinite(e.sec);
+    case 'start': case 'end': return okLes(e.les);
     case 'test': return typeof e.unitId === 'string' && Number.isInteger(e.score) && Number.isInteger(e.total);
     case 'lesson': case 'step': return typeof e.unitId === 'string';
     case 'mark': return typeof e.ref === 'string' && e.who in PARENTS && ['a', 'b', 'c'].includes(e.mark) && short(e.text, 200);
@@ -201,6 +210,21 @@ function validEvent(e) {
 const byTime = (a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 const dayOf = e => dayKey(new Date(e.at));
 
+/** 月が変わって初めて進む時に、それまでの進みを残す（今月やった回数を数えるため） */
+function touch(kid, unitId, day) { const u = unitState(kid, unitId), ym = day.slice(0, 7); if (u.ym !== ym) { u.ym = ym; u.was = { les: { ...u.les }, extra: u.extra || 0, tests: u.tests.length }; } return u; }
+/** レッスンが1回終わった。返り値の path はマップが進んだこと、goal は今日の目標にちょうど届いたこと */
+function lessonEnd(kid, { k, u, s, b, goal: [max, min] }, day) {
+  const d = dayState(kid, day), out = { lesson: k }; (d.les ||= []).push({ k, u, s, b });
+  if (u) { const x = touch(kid, u, day); x.main = day; if (k !== 'test' && k !== 'bonus') { x.les ||= {}; x.les[k] = (x.les[k] || 0) + 1; } out.path = u; }
+  if (!d.goal && (d.les.length >= max || (d.les.length >= min && d.sec >= GOAL_SEC))) { d.goal = d.les.length; d.done = true; out.goal = true; }
+  return out;
+}
+/** 後から足すしくみ（演出・ランクなど）が使う合図。できごとと、当てはめた結果から決まるので、作り直しの時にも同じものが出る */
+function moments(e, out = {}) {
+  const m = []; if (e.type === 'start' && e.les) m.push('lesson-start'); if (e.type === 'answer' && (e.result === 'ok' || e.result === 'hint')) m.push('correct');
+  if (e.type === 'test' && e.total && e.score >= e.total * TEST_PASS) m.push('test-pass'); if (out.lesson) m.push('lesson-end'); if (out.path) m.push('map'); if (out.goal) m.push('goal'); return m;
+}
+
 /** 1つのできごとを、その子の状態に当てはめる。子の端末でも、作り直す時も、必ずここを通る */
 function applyEvent(kid, e) {
   const now = new Date(e.at), day = dayKey(now); kid.cnt = (kid.cnt || 0) + 1;
@@ -208,13 +232,15 @@ function applyEvent(kid, e) {
     case 'kid': if (e.gone) kid.gone = true; else Object.assign(kid, { name: e.name, entry: e.entry, color: e.color }); return {};
     case 'set': { const [a, b] = e.k.split('.'); if (!b) kid.settings[a] = e.v; else if (e.v == null) delete kid.settings[a][b]; else kid.settings[a][b] = e.v; return {}; }
     case 'answer': {
-      const out = record(kid, { key: e.key, unitId: e.unitId, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test' });
+      const u = touch(kid, e.unitId, day), out = record(kid, { key: e.key, unitId: e.unitId, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test' });
+      if (e.ctx === 'calc') { const d = dayState(kid, day); d.calc = (d.calc || 0) + 1; }
+      else if (e.ctx !== 'test' && kid.q[e.key].n === 1 && !e.les) u.extra = (u.extra || 0) + 1; // レッスンの外（前の形の学習・自由な練習）で初めて解いた問題も、マップの進みに数える
       if (e.seed) (kid.gen ||= {})[e.key.split('#')[0]] = (kid.gen[e.key.split('#')[0]] || 0) + 1; return out;
     }
     case 'lesson': dayState(kid, day).sec += e.sec || 0; if (e.done) unitState(kid, e.unitId).lesson = true; return {};
     case 'step': unitState(kid, e.unitId).main = day; return {};
-    case 'test': addTest(kid, e.unitId, e.score, e.total, now); return {};
-    case 'end': if (e.daily && e.done) dayState(kid, day).done = true; return {};
+    case 'test': touch(kid, e.unitId, day); addTest(kid, e.unitId, e.score, e.total, now); return {};
+    case 'end': if (e.les) return e.done ? lessonEnd(kid, e.les, day) : {}; if (e.daily && e.done) dayState(kid, day).done = true; return {};
     case 'write': { const k = kid.kanji[e.ch] ||= { n: 0, ok: 0 }; k.n++; if (e.ok) k.ok++; k.last = day; dayState(kid, day).sec += e.sec || 0; return {}; }
     case 'mark': if (e.mark === 'c' && e.key) { const r = kid.q[e.key]; if (r) { r.box = 0; r.due = addDays(day, 1); } } return {};
   }
@@ -248,7 +274,7 @@ async function openLog(backend) {
   };
 }
 
-return { TYPES, PARENTS, makeEvent, validEvent, byTime, dayOf, applyEvent, replay, kidIds, openLog };
+return { TYPES, LES, PARENTS, makeEvent, validEvent, byTime, dayOf, moments, applyEvent, replay, kidIds, openLog };
 })();
 const mjs_core_sync_js = (() => {
 // 端末どうしで記録をそろえる。外とのやりとりは transport に閉じこめてあり、差しかえられる。
@@ -545,7 +571,7 @@ return { ALLOWED, allowed, makeTransport };
 const mjs_ui_app_js = (() => {
 // 画面どうしで使うもの：記録、同期、読みこんだデータ、画面の切りかえ、言葉の使い分け。
 const { openStore, browserLog } = mjs_core_store_js;
-const { openLog, makeEvent, applyEvent, replay, kidIds } = mjs_core_log_js;
+const { openLog, makeEvent, applyEvent, replay, kidIds, moments } = mjs_core_log_js;
 const { makeSync } = mjs_core_sync_js;
 const { makeContent } = mjs_core_content_js;
 const { dayKey, gradeOf } = mjs_core_dates_js;
@@ -578,10 +604,13 @@ async function connect(link) {
   if (link) { const t = makeTransport(link); await t.pull(null); await book.log.setMeta('cursor', null); await book.log.resend(); }
   store.state.link = link || undefined; save(); startSync(); await book.sync.run();
 }
+/** 後から足すしくみ（演出・ランクなど）への合図。hear.add((名前, できごと, 結果) => …)。名前は log.js の moments */
+const hear = new Set();
 let timer = null; const soon = ms => { clearTimeout(timer); timer = setTimeout(() => book.sync?.run(), ms); };
 /** できごとを1つ残す。状態へ当てはめる・記録帳に足す・同期を頼む、をここでまとめて行う */
 function emit(kid, type, fields = {}, now = new Date()) {
   const e = makeEvent(store.state.device, kid.id, type, fields, now), out = applyEvent(kid, e); book.log.add([e]); save(); soon(3000);
+  for (const m of moments(e, out)) for (const f of hear) { try { f(m, e, out); } catch (x) { console.error(x); } }
   book.log.flush().then(() => { if (book.log.error) toast('記録を保存できませんでした。端末の空きを確認してください'); }); return { e, ...out };
 }
 function addKid({ name, entry, color }) { const id = 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), k = replay(id, []); store.state.kids.push(k); emit(k, 'kid', { name, entry, color }); return k; }
@@ -625,7 +654,7 @@ const views = {}; let leave = null, last = ['who', {}];
 const view = (name, fn) => { views[name] = fn; };
 async function go(name, args = {}) {
   leave?.(); leave = null; hush(); document.querySelectorAll('.sheet,.modal').forEach(e => e.remove());
-  if (pending && name !== 'play' && name !== 'write') rebuild();
+  if (pending && !(name === 'play' && args.plan) && name !== 'write') rebuild(); // 新しいレッスンを始める前にも、届いた記録を当てはめる
   if (name === 'home' && !app.kid) name = 'who';
   last = [name, args]; const H = document.documentElement.dataset;
   H.view = name; H.level = app.kid && !/^(who|setup|parent|pin|viewer)$/.test(name) ? (low() ? 'low' : 'high') : 'high'; H.color = app.kid?.color || 'sky';
@@ -644,7 +673,7 @@ function modal(html, buttons) {
   });
 }
 
-return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, emit, addKid, wipe, backupText, restore, getData, loadKid, loadStrokes, view, go, $, acts, toast, modal };
+return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, hear, emit, addKid, wipe, backupText, restore, getData, loadKid, loadStrokes, view, go, $, acts, toast, modal };
 })();
 const mjs_ui_art_js = (() => {
 // キャラクターと絵。すべて自作の SVG。
@@ -665,6 +694,7 @@ const ICON = {
   bulb: I('<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5.9 1.2.9 2V16h5.2v-.1c0-.8.3-1.5.9-2A6 6 0 0012 3z"/>'), pen: I('<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/>'),
   redo: I('<path d="M5 12a7 7 0 107-7H7M10 2L7 5l3 3"/>'), book: I('<path d="M12 6c-2-1.6-5-2-8-1.7V18c3-.3 6 .1 8 1.7 2-1.6 5-2 8-1.7V4.300C17 4 14 4.400 12 6zM12 6v13.500"/>'),
   crown: I('<path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z" fill="#ffc93c"/>'), home: I('<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>'), people: I('<circle cx="9" cy="8" r="3.200"/><path d="M3 20c0-4 2.500-6.500 6-6.500s6 2.500 6 6.500M16 5.500a3 3 0 010 5.500M18 14c2 1 3 3 3 6"/>'),
+  star: I('<path d="M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900L3.500 9.700l5.900-.8z"/>'), gift: I('<path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C8 7 7 3 9.500 3S12 7 12 7c0 0 0-4 2.500-4S16 7 12 7"/>'), lock: I('<path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3"/>'), map: I('<path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14"/>'),
   flag: I('<path d="M6 21V4M6 5h11l-2.500 3.500L17 12H6"/>'), calc: I('<path d="M7 4v6M4 7h6M14 7h6M5 15l4 4M9 15l-4 4M14 15h6M14 19h6"/>'), del: I('<path d="M9 6h11v12H9l-6-6zM12 10l4 4M16 10l-4 4"/>'),
 };
 const coin = '<i class="coin" aria-hidden="true">か</i>';
@@ -1055,10 +1085,10 @@ function free(q, el, ctx) {
 return { makeInput };
 })();
 const mjs_core_plan_js = (() => {
-// 何を出すか：今の単元、きょうの学習、次の1問。
+// 何を出すか：今の単元、次の1問。1回ずつのレッスンと今月のマップは path.js。
+const { instantiate } = mjs_core_generators_js;
 const { dayKey, monthPos, gradeOf, daysBetween } = mjs_core_dates_js;
-const { dueKeys, peekUnit, isFinished, readyForTest } = mjs_core_progress_js;
-const { subjectsFor } = mjs_core_content_js;
+const { peekUnit, isFinished } = mjs_core_progress_js;
 
 const nowAbs = (kid, today) => (gradeOf(kid, today) - 1) * 12 + monthPos(Number(today.slice(5, 7)));
 
@@ -1089,71 +1119,182 @@ function currentUnit(kid, content, subject, today) {
 }
 const acc = (kid, u) => { const s = peekUnit(kid, u.unitId); return s.n ? s.ok / s.n : 0; };
 
-/** 学年ごとの量。小5・小6は約15〜20分、小1・小2は約10分 */
-const sizeFor = grade => grade <= 2 ? { review: 4, subjects: 2, unit: 4, calc: 3, kanji: 2 } : { review: 6, subjects: 2, unit: 6, calc: 4, kanji: 3 };
 const WEIGHT = { kokugo: 3, sansu: 3, rika: 2, shakai: 2, eigo: 2 };
 
-function buildDaily(kid, content, now = new Date()) {
-  const today = dayKey(now), grade = gradeOf(kid, today), size = sizeFor(grade), steps = [];
-  const due = dueKeys(kid, today).filter(k => content.question(k)).slice(0, size.review);
-  if (due.length) steps.push({ kind: 'review', keys: due, count: due.length });
-  // しばらくやっていない教科から（国語と算数は出やすくする）
-  const all = subjectsFor(grade).map((s, i) => {
-    const unit = currentUnit(kid, content, s, today);
-    const last = content.units.filter(u => u.subject === s).map(u => peekUnit(kid, u.unitId).main).filter(Boolean).sort().at(-1);
-    return { s, i, unit, w: (last ? Math.min(14, daysBetween(last, today)) : 14) * WEIGHT[s] };
-  }).filter(x => x.unit), subs = [...all].sort((a, b) => b.w - a.w || a.i - b.i).slice(0, size.subjects);
-  for (const { unit } of subs) {
-    const u = peekUnit(kid, unit.unitId);
-    if (!u.lesson && unit.lesson.length) steps.push({ kind: 'lesson', unitId: unit.unitId, count: 1 });
-    if (readyForTest(kid, unit, today)) steps.push({ kind: 'test', unitId: unit.unitId, count: unit.tests.length });
-    else if (unit.practice.length) steps.push({ kind: 'unit', unitId: unit.unitId, count: Math.min(size.unit, unit.practice.reduce((n, q) => n + (q.generator ? 5 : 1), 0)) });
-  }
-  const learnt = content.units.filter(u => u.ready && u.grade <= grade && Math.min(...u.abs) <= Math.max(targetAbs(kid, u.subject, today), ...all.filter(x => x.s === u.subject).map(x => Math.min(...x.unit.abs))))
-    .map(u => content.unit(u.unitId));
-  for (const x of all) if (!learnt.includes(x.unit)) learnt.push(x.unit);
-  const gens = learnt.flatMap(u => u.practice.filter(q => q.generator)).sort((a, b) => genCount(kid, a) - genCount(kid, b));
-  if (gens.length) {
-    const base = 100000 + daysBetween('2026-01-01', today) * 10; // 単元の練習の種（1から順）とぶつからない番号
-    const keys = Array.from({ length: size.calc }, (_, i) => `${gens[i % gens.length].id}#${base + i}`);
-    steps.push({ kind: 'calc', keys, count: keys.length });
-  }
-  const kan = learnt.flatMap(u => u.practice.filter(q => q.type === 'kanji-write' || isKanjiUnit(u))).filter(q => !due.includes(q.key))
-    .sort((a, b) => (kid.q[a.key]?.last || '') < (kid.q[b.key]?.last || '') ? -1 : (kid.q[a.key]?.last || '') > (kid.q[b.key]?.last || '') ? 1 : 0).slice(0, size.kanji);
-  if (kan.length) steps.push({ kind: 'kanji', keys: kan.map(q => q.key), count: kan.length });
-  return { date: today, i: 0, steps: steps.map(s => ({ ...s, done: 0, asked: [], res: [] })) };
-}
-/** 漢字の単元。数が多いので、まとめテストの後も「漢字練習」で残りを毎日少しずつ出す */
+/** 漢字の単元。数が多いので、ほかの単元と並べて少しずつ進める */
 const isKanjiUnit = u => u.practice.filter(q => q.type === 'kanji-write').length > u.practice.length / 3;
 const genCount = (kid, q) => kid.gen?.[q.id] || 0;
-/** 計算練習の次の種。毎回ちがう数になる */
-function nextSeed(kid, q) { return genCount(kid, q) + 1; }
+/** 計算練習の次の種。毎回ちがう数になる。avoid は今日もう出た問題文 */
+function nextSeed(kid, q, avoid = new Set()) { let s = genCount(kid, q) + 1; for (let i = 0; i < 30 && (kid.q[`${q.id}#${s}`] || avoid.has(instantiate(q, s).prompt)); i++) s++; return s; }
 
-/** 単元の練習で次に出す1問。今の難しさ・まだの問題を先に、同じ文章の問題は続けて出す */
-function pickNext(kid, unit, asked, lastQ = null) {
-  const lv = peekUnit(kid, unit.unitId).level, used = new Set(asked.map(k => k.split('#')[0])), today = dayKey();
+/**
+ * 単元の練習で次に出す1問。今の難しさ・まだの問題を先に、同じ文章の問題は続けて出す
+ * want はレッスンの種類。まなぶ＝基本（3問続けてできたら標準）、れんしゅう＝標準（続けてまちがえたら基本）、ちょうせん＝応用。レッスンでは、今日やった問題を出さない
+ */
+function pickNext(kid, unit, asked, lastQ = null, want = null, today = dayKey()) {
+  const lv = want === 'challenge' ? 3 : Math.min(want ? 2 : 3, peekUnit(kid, unit.unitId).level), used = new Set(asked.map(k => k.split('#')[0]));
   const cand = unit.practice.map((q, i) => {
-    const r = kid.q[q.key], timesHere = asked.filter(k => k.split('#')[0] === q.id).length;
-    let c = Math.abs((q.level || 1) - lv) * 100 + (q.level > lv ? 20 : 0) + i / 1000;
-    if (q.generator) c += genCount(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += (r.ok ? 130 : 50) + (r.last === today ? 60 : 0); // できた問題より、難しさが1つちがう初めての問題を先に
+    const r = kid.q[q.key], timesHere = asked.filter(k => k.split('#')[0] === q.id).length, L = q.level || 1;
+    let c = Math.abs(L - lv) * 100 + (L > lv ? 20 : 0) + i / 1000;
+    if (want && want !== 'challenge' && L === 3) c += 300;  // 応用は「ちょうせん」に取っておく
+    if (q.generator) c += genCount(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += (r.ok ? 130 : 50) + (r.last === today ? want ? 1e6 : 400 : 0); // できた問題より、難しさが1つちがう初めての問題を先に
     if (r?.due) c += 200;                                   // 直しの日に出るものは、今日は後回し
     if (used.has(q.id)) c += q.generator ? timesHere * 30 : 1e6;
     if (lastQ?.passageId && q.passageId === lastQ.passageId && !r) c -= 260;
     return { q, c };
   }).sort((a, b) => a.c - b.c)[0];
-  if (!cand || cand.c >= 5e5) return null;
-  return cand.q.generator ? `${cand.q.id}#${nextSeed(kid, cand.q)}` : cand.q.key;
-}
-const SEC = { number: 45, choice: 30, multi: 40, order: 40, match: 45, kana: 35, 'kanji-write': 40, listen: 25, free: 150 };
-function estimateMinutes(plan, grade) {
-  const s = plan.steps.reduce((t, x) => t + (x.kind === 'lesson' ? 120 : x.count * (x.kind === 'kanji' ? SEC['kanji-write'] : x.kind === 'calc' ? 30 : 45)), 0);
-  return Math.max(3, Math.round(s * (grade <= 2 ? .9 : 1) / 60));
+  if (!cand || (cand.c >= 5e5 && (!want || asked.length))) return null; // レッスンの1問目だけは、ほかに何もなければ今日やった問題も使う
+  if (!cand.q.generator) return cand.q.key;
+  const seen = new Set(Object.keys(kid.q).filter(k => k.startsWith(cand.q.id + '#') && kid.q[k].last === today).map(k => instantiate(cand.q, Number(k.split('#')[1])).prompt));
+  return `${cand.q.id}#${nextSeed(kid, cand.q, seen)}`;
 }
 
-return { nowSetting, targetAbs, currentUnit, sizeFor, buildDaily, nextSeed, pickNext, estimateMinutes };
+return { nowSetting, targetAbs, currentUnit, WEIGHT, isKanjiUnit, nextSeed, pickNext };
+})();
+const mjs_core_path_js = (() => {
+// 短いレッスンの道すじ：単元を「まなぶ・れんしゅう・ちょうせん・まとめテスト」に分け、今月の分、次の1回、1日の目標を決める。
+//   進みは全部、記録（log.js）を当てはめた kid から計算する。端末ごとの控えは使わないので、どの端末でも同じになる
+const { dayKey, addDays, gradeOf, daysBetween } = mjs_core_dates_js;
+const { dueKeys, peekUnit, testResult, testGate } = mjs_core_progress_js;
+const { subjectsFor } = mjs_core_content_js;
+const { currentUnit, targetAbs, isKanjiUnit, WEIGHT } = mjs_core_plan_js;
+
+/** 1日の目標 [ふつうの回数, 10分をこえたら届く回数]。時間は記録に残った秒の合計 */
+const goalFor = grade => grade <= 2 ? [2, 2] : [3, 2];
+function goalState(kid, day, grade) {
+  const d = kid.days[day], n = d?.les?.length || 0, [max] = goalFor(grade);
+  return { n, max, reached: !!(d?.goal || d?.done), over: d?.goal ? n - d.goal : 0, left: Math.max(0, max - n) }; // goal が無くて done の日は、前の形で最後までやった日
+}
+
+/* ---- 単元を1回ずつに分ける ---- */
+/** 説明を読む時間の見こみ（秒）。1分に小1・2は150字、ほかは300字と、図を見る8秒。子どもで測ったものではない */
+const lessonSec = u => u.lesson.reduce((t, c) => t + String(c.body).replace(/\|[^}]*\}|[{}*_]/g, '').length / (u.grade <= 2 ? 2.5 : 5) + 8, 0);
+const split = (n, size) => { if (n <= 0) return []; const k = Math.max(1, Math.round(n / size)); return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0)); };
+const shapes = new WeakMap();
+/** 種類ごとの、1回ずつの問題の数。実際の問題の数から決める */
+function shape(u) {
+  if (shapes.has(u)) return shapes.get(u);
+  const n = [1, 2, 3].map(l => u.practice.filter(q => (q.level || 1) === l).reduce((t, q) => t + (q.generator ? q.count || 5 : 1), 0));
+  const first = u.lesson.length ? Math.min(n[0], Math.max(2, Math.min(4, Math.floor((240 - lessonSec(u)) / 40)))) : 0;
+  const s = { learn: [...(first ? [first] : u.lesson.length ? [0] : []), ...split(n[0] - first, 5)], drill: split(n[1], isKanjiUnit(u) ? 6 : 4), challenge: split(n[2], 3), test: u.tests.length ? [u.tests.length] : [] };
+  s.total = s.learn.length + s.drill.length + s.challenge.length + s.test.length; shapes.set(u, s); return s;
+}
+const STAGES = ['learn', 'drill', 'challenge'];
+/** 終わった回数。レッスンの記録と、レッスンの外（前の形の学習・自由な練習）で初めて解いた問題の数から */
+function tally(unit, { les = {}, extra = 0, tests = [] }) {
+  const s = shape(unit), out = { test: s.test.length && testResult(unit, tests) ? 1 : 0 }; let x = extra, go = true;
+  for (const k of STAGES) { let d = Math.min(s[k].length, les[k] || 0); while (go && d < s[k].length && x >= s[k][d]) x -= s[k][d++]; if (d < s[k].length) go = false; out[k] = d; }
+  out.n = out.learn + out.drill + out.challenge + out.test; return out;
+}
+const unitDone = (kid, unit) => tally(unit, peekUnit(kid, unit.unitId));
+/** 今できる種類。基本（まなぶ）が終わると「れんしゅう」と「ちょうせん」が開く */
+function openKinds(kid, unit, today) {
+  const s = shape(unit), d = unitDone(kid, unit), more = k => d[k] < s[k].length, base = !more('learn');
+  return { learn: !base, drill: base && more('drill'), challenge: base && more('challenge'), test: base && !more('drill') && more('test') && testGate(kid, unit, today) };
+}
+const autoKind = (kid, unit, today) => { const o = openKinds(kid, unit, today); return o.learn ? 'learn' : o.challenge && peekUnit(kid, unit.unitId).level >= 3 ? 'challenge' : ['drill', 'challenge', 'test'].find(k => o[k]); };
+
+/* ---- 今月のマップ ---- */
+/** その教科の、今月の単元と回数。何か月かにまたがる単元は、月の数で分ける。前の月の残りは今月に足す */
+function monthRows(kid, content, subject, today) {
+  const list = content.units.filter(u => u.ready && u.subject === subject); if (!list.length) return [];
+  const t = targetAbs(kid, subject, today), at = list.flatMap(u => u.abs).reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) || (Math.abs(b - t) === Math.abs(a - t) && b > a) ? b : a); // 今の月に単元がなければ、いちばん近い月
+  const pin = kid.settings.now[subject], first = pin && !kid.settings.ahead[subject] && daysBetween(pin.d, today) < 45 ? pin.unitId : null, ym = today.slice(0, 7);
+  return list.filter(u => u.abs.includes(at)).sort((a, b) => (b.unitId === first) - (a.unitId === first)).map(({ unitId }) => {
+    const unit = content.unit(unitId), s = shape(unit), u = peekUnit(kid, unitId), done = unitDone(kid, unit), ms = [...new Set(unit.abs)].sort((a, b) => a - b), i = ms.indexOf(at);
+    const end = i === ms.length - 1 ? s.total : Math.round(s.total * (i + 1) / ms.length), before = u.ym === ym && u.was ? tally(unit, { ...u.was, tests: u.tests.slice(0, u.was.tests) }).n : done.n;
+    return { unit, shape: s, done, end, total: Math.max(0, end - before), left: Math.max(0, end - done.n) };
+  }).map(r => ({ ...r, n: r.total - Math.min(r.total, r.left) }));
+}
+const sum = (l, k) => l.reduce((t, x) => t + x[k], 0);
+/** 今月のマップ：left あと何回・n 今月やった回数・total 今月の回数 */
+function monthMap(kid, content, today = dayKey()) {
+  const subs = subjectsFor(gradeOf(kid, today)).map(s => ({ s, rows: monthRows(kid, content, s, today) })).filter(x => x.rows.length).map(x => ({ ...x, left: sum(x.rows, 'left'), n: sum(x.rows, 'n'), total: sum(x.rows, 'total') }));
+  return { month: Number(today.slice(5, 7)), subs, left: sum(subs, 'left'), n: sum(subs, 'n'), total: sum(subs, 'total') };
+}
+/** マップの1単元に並べる丸。終わったものを先に、残りは順番どおり。open は今えらべるもの */
+function nodes(kid, row, today = dayKey()) {
+  const open = openKinds(kid, row.unit, today), kinds = [...STAGES, 'test'], out = kinds.flatMap(k => Array.from({ length: row.done[k] }, () => ({ k, st: 'done' })));
+  const rest = kinds.flatMap(k => Array.from({ length: row.shape[k].length - row.done[k] }, (_, i) => ({ k, st: !i && open[k] ? 'open' : 'lock' })));
+  return [...out, ...rest].slice(0, Math.max(row.end, out.length));
+}
+/** その教科で次にやる単元と種類。漢字の単元は回数が多いので、ほかの単元と並べて進める */
+function pickRow(kid, sub, today) {
+  const can = sub.rows.filter(r => r.left > 0).map(r => ({ ...r, kind: autoKind(kid, r.unit, today) })).filter(r => r.kind), kan = can.find(r => isKanjiUnit(r.unit)), rest = can.find(r => !isKanjiUnit(r.unit));
+  if (!kan || !rest) return kan || rest || null;
+  const others = sub.rows.filter(r => !isKanjiUnit(r.unit)); return kan.n / kan.total < sum(others, 'n') / Math.max(1, sum(others, 'total')) ? kan : rest;
+}
+/** 「今の単元」。今月のマップで次にやるもの。なければ前からの決まりで選ぶ */
+function activeUnit(kid, content, subject, today) {
+  return pickRow(kid, { rows: monthRows(kid, content, subject, today) }, today)?.unit || currentUnit(kid, content, subject, today);
+}
+
+/* ---- 次の1回 ---- */
+/** 最近やった順の教科。前の形の記録の日は、その日にやった教科を1回ずつと数える */
+function recent(kid, today) { const out = []; for (let i = 20; i >= 0; i--) { const d = kid.days[addDays(today, -i)]; if (d) out.push(...(d.les?.length ? d.les : Object.keys(d.sub).map(s => ({ s })))); } return out; }
+/** 次のレッスン。何もなければ null */
+function nextLesson(kid, content, now = new Date()) {
+  const today = dayKey(now), map = monthMap(kid, content, today), seq = recent(kid, today), last = seq.at(-1)?.s;
+  const can = map.subs.map((x, i) => { const at = seq.findLastIndex(l => l.s === x.s); return { s: x.s, i, row: pickRow(kid, x, today), w: Math.min(12, at < 0 ? 12 : seq.length - at) * WEIGHT[x.s] }; }).filter(x => x.row).sort((a, b) => b.w - a.w || a.i - b.i);
+  // 残りが1教科だけの時は、同じ教科が続かないように、間にほかの教科の練習をはさむ
+  if (can.length === 1 && can[0].s === last && map.subs.length > 1) { const b = bonus(kid, content, now, seq, last); if (b) return b; }
+  return can.length ? lessonFor(kid, content, can[0].row.unit, can[0].row.kind, now) : bonus(kid, content, now, seq);
+}
+const wrap = (kid, today, les, steps) => ({ date: today, i: 0, les: { ...les, goal: goalFor(gradeOf(kid, today)) }, steps: steps.filter(s => s.count > 0).map(s => ({ ...s, done: 0, asked: [], res: [] })) });
+function lessonFor(kid, content, unit, kind, now = new Date()) {
+  const today = dayKey(now), s = shape(unit), i = Math.min(unitDone(kid, unit)[kind], s[kind].length - 1), les = { k: kind, u: unit.unitId, s: unit.subject }, steps = [];
+  if (kind === 'test') return wrap(kid, today, les, [{ kind: 'test', unitId: unit.unitId, count: unit.tests.length }]);
+  const due = dueKeys(kid, today).filter(k => content.question(k)), many = due.length > 5, read = kind === 'learn' && i === 0 && unit.lesson.length;
+  const rev = due.slice(0, kind === 'drill' || (many && !read) ? 2 : 1); if (rev.length) steps.push({ kind: 'review', keys: rev, count: rev.length });
+  if (read) steps.push({ kind: 'lesson', unitId: unit.unitId, count: 1 });
+  steps.push({ kind: 'unit', unitId: unit.unitId, count: s[kind][i], want: kind });
+  if (kind === 'drill' && !isKanjiUnit(unit)) {
+    const n = rev.length > 1 ? 1 : 2, calc = () => calcStep(kid, content, today, n), kan = () => kanjiStep(kid, content, today, n), first = unit.subject === 'sansu' ? calc : unit.subject === 'kokugo' ? kan : recent(kid, today).length % 2 ? calc : kan;
+    const x = first() || (first === calc ? kan : calc)(); if (x) steps.push(x);
+  }
+  return wrap(kid, today, les, steps);
+}
+/** 今月の単元まで（それより前の月をふくむ） */
+function learnt(kid, content, today) {
+  const g = gradeOf(kid, today), ids = new Set();
+  for (const s of subjectsFor(g)) { const now = monthRows(kid, content, s, today).map(r => r.unit), t = targetAbs(kid, s, today); now.forEach(u => ids.add(u.unitId)); for (const u of content.units) if (u.ready && u.subject === s && u.grade <= g && Math.min(...u.abs) <= t) ids.add(u.unitId); }
+  return content.units.filter(u => ids.has(u.unitId)).map(u => content.unit(u.unitId));
+}
+function calcStep(kid, content, today, n) {
+  const gens = learnt(kid, content, today).flatMap(u => u.practice.filter(q => q.generator)); if (!gens.length) return null;
+  const used = new Set(Object.keys(kid.q).filter(k => k.includes('#') && kid.q[k].last === today).map(k => content.question(k)?.prompt)), day = daysBetween('2026-01-01', today), made = kid.days[today]?.calc || 0, keys = [];
+  for (let i = 0, seed = 1e6 + day * 500 + made * 3; keys.length < n && i < n * 20; i++, seed++) { const key = `${gens[(day + made + i) % gens.length].id}#${seed}`, p = content.question(key).prompt; if (kid.q[key] || used.has(p)) continue; used.add(p); keys.push(key); }
+  return keys.length ? { kind: 'calc', keys, count: keys.length } : null;
+}
+const older = (kid, a, b) => { const x = kid.q[a.key]?.last || '', y = kid.q[b.key]?.last || ''; return x < y ? -1 : x > y ? 1 : 0; };
+function kanjiStep(kid, content, today, n) {
+  const l = learnt(kid, content, today).flatMap(u => u.practice.filter(q => !q.generator && (q.type === 'kanji-write' || isKanjiUnit(u)))).filter(q => !kid.q[q.key]?.due && kid.q[q.key]?.last !== today).sort((a, b) => older(kid, a, b)).slice(0, n);
+  return l.length ? { kind: 'kanji', keys: l.map(q => q.key), count: l.length } : null;
+}
+/** 苦手の復習：今日が日の直し → 正解の割合が低い問題。まだの問題はマップの分に残し、今日やった問題は出さない */
+function weakStep(kid, content, today, n, again) {
+  const due = dueKeys(kid, today).filter(k => content.question(k)), rate = q => { const r = kid.q[q.key]; return r ? r.ok / r.n : 1; }, unit = q => { const u = peekUnit(kid, q.unitId); return u.n ? u.ok / u.n : 1; };
+  const l = learnt(kid, content, today).filter(u => kid.units[u.unitId]?.n).flatMap(u => u.practice).filter(q => !q.generator && kid.q[q.key] && !kid.q[q.key].due && (again || kid.q[q.key].last !== today)).sort((a, b) => rate(a) - rate(b) || unit(a) - unit(b) || older(kid, a, b));
+  const keys = [...due, ...l.map(q => q.key)].slice(0, n); return keys.length >= (again ? 1 : 3) ? { kind: 'weak', keys, count: keys.length } : null;
+}
+/** 今月分の後のボーナス：苦手の復習・計算・漢字・前の月の残りを順に。1か月より先の単元へは進まない */
+function bonus(kid, content, now, seq, avoid) {
+  const today = dayKey(now), low = gradeOf(kid, today) <= 2, n = seq.filter(l => l.k === 'bonus').length, pack = (b, s, step) => step && wrap(kid, today, { k: 'bonus', b, s }, [step]);
+  const back = () => { for (const s of subjectsFor(gradeOf(kid, today))) { const t = targetAbs(kid, s, today), u = content.units.filter(u => u.ready && u.subject === s && Math.max(...u.abs) < t).map(u => content.unit(u.unitId)).findLast(u => autoKind(kid, u, today)); if (u) return lessonFor(kid, content, u, autoKind(kid, u, today), now); } return null; };
+  const make = [() => pack('weak', undefined, weakStep(kid, content, today, 5)), () => avoid === 'sansu' ? null : pack('calc', 'sansu', calcStep(kid, content, today, low ? 6 : 7)), () => avoid === 'kokugo' ? null : pack('kanji', 'kokugo', kanjiStep(kid, content, today, 5)), ...(avoid ? [] : [back])];
+  const turn = avoid ? n : seq.length; for (let i = 0; i < make.length; i++) { const p = make[(turn + i) % make.length](); if (p) return p; }
+  return avoid ? null : pack('weak', undefined, weakStep(kid, content, today, 5, true)); // 今日のうちに全部やってしまった時だけ、もう一度
+}
+const SEC = { review: 40, unit: 42, weak: 42, calc: 30, kanji: 35, test: 42 };
+/** 1回の時間の見こみ（分）。計算の値で、子どもで測ったものではない */
+function lessonMinutes(plan, content) {
+  return Math.max(1, Math.round(plan.steps.slice(plan.i).reduce((t, s) => t + (s.kind === 'lesson' ? lessonSec(content.unit(s.unitId)) : (s.count - (s.done || 0)) * (s.want === 'challenge' ? 65 : SEC[s.kind])), 0) / 60));
+}
+
+return { goalFor, goalState, lessonSec, shape, unitDone, openKinds, monthMap, nodes, activeUnit, nextLesson, lessonFor, lessonMinutes };
 })();
 const mjs_ui_play_js = (() => {
-// 学習を進める画面。きょうの学習も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
+// 学習を進める画面。1回のレッスン（plan.les がある）も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
 const { app, save, emit, view, go, L, low, $, acts, modal, loadStrokes, today } = mjs_ui_app_js;
 const { mascot, ICON, coin } = mjs_ui_art_js;
 const { play, speak, hasVoice, canSpeak } = mjs_ui_sound_js;
@@ -1162,20 +1303,33 @@ const { renderText, speechText, plainText } = mjs_core_text_js;
 const { gradeAnswer, answerText, maxTries, choiceText } = mjs_core_grade_js;
 const { TEST_PASS } = mjs_core_progress_js;
 const { pickNext } = mjs_core_plan_js;
+const { nextLesson, lessonFor, lessonMinutes, goalState } = mjs_core_path_js;
 const { SUBJECTS } = mjs_core_content_js;
 
 const freePlan = (...steps) => ({ free: true, date: today(), i: 0, steps: steps.map(s => ({ done: 0, asked: [], res: [], ...s })) });
+/** レッスンの種類の名前と絵 */
+const LESSON = { learn: ['まなぶ', ICON.book], drill: ['れんしゅう', ICON.pen], challenge: ['ちょうせん', ICON.star], test: ['まとめテスト', ICON.crown], bonus: ['ボーナス', ICON.gift] };
+const bonusName = b => ({ weak: L('にがての ふくしゅう', '苦手の復習'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かんじ れんしゅう', '漢字練習') }[b]);
+const lessonColor = les => les.s ? SUBJECTS[les.s] : { c: '#c2410c', soft: '#ffe9d9', i: ICON.redo };
+const lessonTitle = les => les.u ? renderText(app.content.unit(les.u).title) : bonusName(les.b);
+/** 途中のレッスン。日付が変わったもの・終わったもの・前の形のものは使わない */
+function halfway() { const p = app.kid.today; return p?.les && p.date === today() && !p.ended && (p.i > 0 || p.steps[0]?.done > 0 || p.steps[0]?.card > 0) && p.steps.every(s => !s.unitId || app.content.unit(s.unitId)) ? p : null; }
+/** 今日の目標の丸 */
+function goalDots(g) { return `<ol class="dots" aria-label="${L('きょうの もくひょう', '今日の目標')} ${g.n} / ${g.max}">${Array.from({ length: g.max }, (_, i) => `<li class="${i < g.n ? 'on' : ''}">${i < g.n ? ICON.check : i + 1}</li>`).join('')}${g.n > g.max ? `<li class="plus">＋${g.n - g.max}</li>` : ''}</ol>`; }
+const coinFull = () => (app.kid.days[today()]?.coins || 0) >= app.kid.settings.coinCap;
+const coinNote = () => coinFull() ? `<p class="small coinfull">${coin}${L('きょうの コインは いっぱい。べんきょうは まだまだ できるよ。', '今日のコインは上限まで集まったよ。学習はこのまま続けられるよ。')}</p>` : '';
 function stepName(s) {
   const u = s.unitId && app.content.unit(s.unitId);
-  return { review: L('まちがいなおし', 'まちがい直し'), lesson: u?.title, unit: u?.title, test: L('まとめテスト', 'まとめテスト'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かんじ れんしゅう', '漢字練習') }[s.kind];
+  return { review: L('まちがいなおし', 'まちがい直し'), lesson: u?.title, unit: u?.title, test: L('まとめテスト', 'まとめテスト'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かんじ れんしゅう', '漢字練習'), weak: bonusName('weak') }[s.kind];
 }
-function stepColor(s) { const u = s.unitId && app.content.unit(s.unitId); return u ? SUBJECTS[u.subject] : s.kind === 'review' ? { c: '#c2410c', soft: '#ffe9d9', i: ICON.redo } : s.kind === 'calc' ? { ...SUBJECTS.sansu, i: ICON.calc } : { ...SUBJECTS.kokugo, i: ICON.pen }; }
+function stepColor(s) { const u = s.unitId && app.content.unit(s.unitId); return u ? SUBJECTS[u.subject] : s.kind === 'review' || s.kind === 'weak' ? { c: '#c2410c', soft: '#ffe9d9', i: ICON.redo } : s.kind === 'calc' ? { ...SUBJECTS.sansu, i: ICON.calc } : { ...SUBJECTS.kokugo, i: ICON.pen }; }
 const stepIntro = s => ({ review: L('まえに まちがえた もんだいだよ。こんどは できるかな？', '前にまちがえた問題です。今度はできるかな？'), lesson: L('まず せつめいを よもう。', 'まず説明を読もう。'), unit: L(`もんだいを ${s.count}もん とくよ。`, `問題を${s.count}問とくよ。`), test: L(`${s.count}もん。ヒントは ないよ。さいごに こたえあわせ。`, `全部で${s.count}問。ヒントはなし。答え合わせは最後に。`), calc: L(`けいさんを ${s.count}もん。`, `計算を${s.count}問。`), kanji: L('ゆびで ていねいに かこう。', '漢字の書きと読みの練習です。書く時は、指でていねいに。') }[s.kind]);
 
-view('play', async (el, { plan, back }) => {
-  const kid = app.kid, sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), began = Date.now(), daily = !plan.free; await loadStrokes(); let ended = false;
-  const end = done => { if (ended) return; ended = true; emit(kid, 'end', { sid, daily, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
-  emit(kid, 'start', { sid, daily, steps: plan.steps.map(s => ({ kind: s.kind, unitId: s.unitId, count: s.count })) });
+view('play', async (el, { plan, back, unit, kind }) => {
+  const kid = app.kid; if (!plan) { plan = kid.today = unit ? lessonFor(kid, app.content, app.content.unit(unit), kind) : nextLesson(kid, app.content); save(); if (!plan) return go('home'); }
+  const les = plan.les, sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), began = Date.now(), daily = false; await loadStrokes(); let ended = false;
+  const end = done => { if (ended) return {}; ended = true; if (done && les) plan.ended = true; return emit(kid, 'end', { sid, daily, les, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
+  emit(kid, 'start', { sid, daily, les, steps: plan.steps.map(s => ({ kind: s.kind, unitId: s.unitId, count: s.count })) });
   const start = { coins: kid.coins, n: 0, ok: 0, ups: 0 }; let lastQ = null, cleanups = [], shown = 0, gone = false;
   const clean = () => { cleanups.forEach(f => f()); cleanups = []; };
   const sec = max => Math.min(max, (Date.now() - shown) / 1000);
@@ -1189,8 +1343,14 @@ view('play', async (el, { plan, back }) => {
   function intro() {
     clean(); bar(); const s = step(); if (!s) return finish();
     if (s.done > 0) return next();
+    if (les) return plan.i || s.card ? next() : lessonIntro();
     const c = stepColor(s), u = s.unitId && app.content.unit(s.unitId);
     stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${c.i}</span>${u ? `<p class="kicker">${L(SUBJECTS[u.subject].g, SUBJECTS[u.subject].n)}</p>` : ''}<h1>${renderText(stepName(s))}</h1><p>${stepIntro(s)}</p>${mascot(s.kind === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${s.kind === 'lesson' ? L('せつめいを よむ', '説明を読む') : L('はじめる', '始める')}</button></div>`;
+    $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
+  }
+  function lessonIntro() {
+    const c = lessonColor(les), [name, icon] = LESSON[les.k], part = s => ({ review: `${stepName(s)} ${s.count}${L('もん', '問')}`, lesson: L('せつめい', '説明'), unit: `${L('もんだい', '問題')} ${s.count}${L('もん', '問')}`, test: `${s.count}${L('もん', '問')}` }[s.kind] || `${stepName(s)} ${s.count}${L('もん', '問')}`);
+    stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul><p>${les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${coinNote()}${mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
     $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
   }
   function endStep() {
@@ -1202,7 +1362,7 @@ view('play', async (el, { plan, back }) => {
     clean(); bar(); const s = step(); if (!s) return finish();
     if (s.kind === 'lesson') return lesson(s);
     if (s.asked.length >= s.count) return endStep();
-    let key = s.keys ? s.keys[s.asked.length] : s.kind === 'test' ? app.content.unit(s.unitId).tests[s.asked.length]?.key : pickNext(kid, app.content.unit(s.unitId), s.asked, lastQ);
+    let key = s.keys ? s.keys[s.asked.length] : s.kind === 'test' ? app.content.unit(s.unitId).tests[s.asked.length]?.key : pickNext(kid, app.content.unit(s.unitId), s.asked, lastQ, s.want);
     if (!key) { s.count = s.asked.length; return endStep(); }
     const q = app.content.question(key);
     if (!q) { s.asked.push(key); s.res.push('skip'); s.done++; return next(); }
@@ -1211,7 +1371,7 @@ view('play', async (el, { plan, back }) => {
   function done(q, s, result, extra = {}) {
     s.asked.push(q.key); s.res.push(extra.free ? 'free' : result); (s.said ||= []).push(extra.said || ''); s.done = s.asked.length; start.n++;
     const c = q.type === 'choice' || q.type === 'listen' ? q.choices.map(choiceText) : q.type === 'multi' ? q.choices.map(choiceText) : undefined;
-    const out = emit(kid, 'answer', { sid, ctx: s.kind, seed: q.key.includes('#') && s.kind === 'unit' ? 1 : undefined, key: q.key, ver: q.ver, unitId: q.unitId, subject: q.subject, grade: q.grade, level: q.level || 1, qtype: q.type,
+    const out = emit(kid, 'answer', { sid, les: les ? 1 : undefined, ctx: s.kind, seed: q.key.includes('#') && s.kind === 'unit' ? 1 : undefined, key: q.key, ver: q.ver, unitId: q.unitId, subject: q.subject, grade: q.grade, level: q.level || 1, qtype: q.type,
       q: { prompt: q.prompt, choices: c, speech: q.speech, answer: answerText(q), explain: q.explain, points: q.points, passage: q.passageId, svg: q.svg || q.choices?.some(c => c.svg) ? 1 : undefined },
       said: extra.said, pick: extra.pick, ink: extra.ink, wrong: extra.wrong?.length ? extra.wrong : undefined, hints: extra.hints || 0, demo: extra.demo || undefined, result: extra.free ? 'free' : result, sec: Math.round(sec(q.type === 'free' ? 600 : 150)), nth: (kid.q[q.key]?.n || 0) + 1 });
     if (result === 'ok') start.ok++; if (out.up) start.ups++; bar(); return out;
@@ -1236,7 +1396,7 @@ view('play', async (el, { plan, back }) => {
     clean(); shown = Date.now(); app.current = q; const test = s.kind === 'test'; let tries = 0, hints = 0, assisted = false, over = false, input; const wrong = [];
     const trace = v => ({ said: q.type === 'kanji-write' ? '' : said(q, v), pick: ['choice', 'listen', 'multi'].includes(q.type) ? v : undefined, ink: q.type === 'kanji-write' ? v.map(x => x.w) : undefined, wrong, hints, demo: assisted });
     const c = SUBJECTS[q.subject], memo = q.subject === 'sansu' && q.type === 'number', max = maxTries(q);
-    stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${s.kind === 'review' ? L('まちがいなおし', 'まちがい直し') : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span>${readBtn()}</div>
+    stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${['review', 'calc', 'kanji', 'weak'].includes(s.kind) && (les || s.kind === 'review') ? stepName(s) : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span>${readBtn()}</div>
       ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2>${q.passage.svg ? `<div class="scene" aria-hidden="true">${q.passage.svg}</div>` : ''}<div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
       <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig">${q.svg}</div>` : ''}
       ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('きく', '聞く')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="small novoice" hidden></p>` : ''}
@@ -1279,7 +1439,7 @@ view('play', async (el, { plan, back }) => {
       const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
       const ans = isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
       const sh = document.createElement('div'); sh.className = `sheet ${isFree || result === 'ok' ? 'ok' : result}`; sh.setAttribute('role', 'status');
-      sh.innerHTML = `<div class="in"><div class="shead">${mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}</div>${out.coin ? `<span class="got">${coin}＋1</span>` : ''}</div><div class="sbody">${q.type === 'listen' ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
+      sh.innerHTML = `<div class="in"><div class="shead">${mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}</div>${out.coin ? `<span class="got">${coin}＋1</span>` : result === 'ok' && !isFree && coinFull() ? `<span class="got full">${coin}${L('いっぱい', '上限')}</span>` : ''}</div><div class="sbody">${q.type === 'listen' ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
       el.append(sh); stage.style.paddingBottom = sh.offsetHeight + 24 + 'px';
       const nb = $(sh, '[data-next]'); nb.focus({ preventScroll: true }); nb.onclick = () => { sh.remove(); stage.style.paddingBottom = ''; next(); };
     }
@@ -1291,12 +1451,21 @@ view('play', async (el, { plan, back }) => {
     $(stage, '[data-n]').onclick = () => { s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
   }
   function finish() {
-    clean(); bar(); end(true); play('done');
+    clean(); bar(); const { goal } = end(true); play('done'); if (les) { save(); return lessonFinish(goal); }
     const got = kid.coins - start.coins;
-    stage.innerHTML = `<div class="center finish"><div class="confetti" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i style="--x:${(i * 53) % 100};--d:${(i * 37) % 90 / 100}s;--h:${(i * 67) % 360}"></i>`).join('')}</div>${mascot('cheer', kid.color)}<h1>${plan.free ? L('おつかれさま！', 'おつかれさま！') : L('きょうの がくしゅう おわり！', '今日の学習、終わり！')}</h1>
+    stage.innerHTML = `<div class="center finish">${confetti()}${mascot('cheer', kid.color)}<h1>おつかれさま！</h1>
       <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('レベルアップ', 'レベルアップ')}</span></div>` : ''}</div>
-      ${!plan.free ? `<p>${L('もう おしまいで いいよ。もっと やりたい ひとは じゆうに どうぞ。', 'ここで終わってOK。もっとやりたい人は自由にどうぞ。')}</p>` : ''}<button class="btn main big" data-h>${L('もどる', 'もどる')}</button></div>`;
+      <button class="btn main big" data-h>${L('もどる', 'もどる')}</button></div>`;
     $(stage, '[data-h]').onclick = onExit;
+  }
+  /** レッスンの終わり。goal はちょうど今日の目標に届いた時 */
+  function lessonFinish(goal) {
+    const g = goalState(kid, today(), app.grade), got = kid.coins - start.coins, early = goal && g.n < g.max;
+    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal ? `<span class="goalflag">${ICON.flag}</span>` : ''}${mascot('cheer', kid.color)}<h1>${goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${goalDots(g)}
+      <p class="lead">${goal ? early ? L('10ぷん がんばったね！ ここで おしまいで いいよ。', '10分がんばったから、ここで達成！ 終わりにしていいよ。') : L('ここで おしまいで いいよ。やりたい ひとは もう1かい！', 'ここで終わりにしていいよ。やりたい人は、もう1回！') : g.reached ? L('もくひょうの あとも がんばったね！', '目標のあとも、がんばったね！') : L(`もくひょうまで あと ${g.left}かい。`, `目標まであと${g.left}回。`)}</p>
+      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('レベルアップ', 'レベルアップ')}</span></div>` : ''}</div>${coinNote()}
+      </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${g.reached ? L('もう1かい', 'もう1回') : L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
+    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); scrollTo(0, 0);
   }
   el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) speak(b.dataset.say, b.closest('[lang^=ja]') ? 'ja-JP' : 'en-US', .85); });
   intro();
@@ -1304,6 +1473,7 @@ view('play', async (el, { plan, back }) => {
 });
 /** 正解の見せ方。絵だけの選択肢は絵で出す */
 function answerHtml(q) { const c = q.type === 'choice' || q.type === 'listen' ? q.choices[q.answer] : null; return c?.svg && !c.text ? `<span class="apic">${c.svg}</span>` : renderText(answerText(q)); }
+const confetti = () => `<div class="confetti" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i style="--x:${(i * 53) % 100};--d:${(i * 37) % 90 / 100}s;--h:${(i * 67) % 360}"></i>`).join('')}</div>`;
 const pick = a => a[Math.floor(Math.random() * a.length)];
 function said(q, v) {
   switch (q.type) { case 'number': return v.map(x => /\//.test(x) ? `{${x}}` : x).join('、'); case 'choice': case 'listen': return answerText({ ...q, answer: v }); case 'multi': return answerText({ ...q, answer: [...v].sort() }); case 'order': return v.join(' → '); case 'match': return q.pairs.map((p, i) => `${choiceText(p[0]) || '絵'} — ${v[i] == null ? '' : choiceText(q.pairs[v[i]][1]) || '絵'}`).join('、'); case 'kanji-write': return ''; default: return String(v); }
@@ -1317,7 +1487,7 @@ function memoPad(d) {
   $(d, '[data-wipe]').onclick = () => g?.clearRect(0, 0, cv.width, cv.height);
 }
 
-return { freePlan, stepName, stepColor };
+return { freePlan, LESSON, bonusName, lessonColor, lessonTitle, halfway, goalDots, coinFull, coinNote, stepName, stepColor };
 })();
 const mjs_ui_home_js = (() => {
 // 子どもの選択、ホーム、教科と単元、漢字の練習。
@@ -1325,10 +1495,10 @@ const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadSt
 const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
 const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { renderText, esc } = mjs_core_text_js;
-const { buildDaily, currentUnit, estimateMinutes, sizeFor } = mjs_core_plan_js;
-const { dayState, isFinished, unitProgress, peekUnit } = mjs_core_progress_js;
+const { nextLesson, lessonMinutes, goalState, monthMap, activeUnit } = mjs_core_path_js;
+const { isFinished, unitProgress, peekUnit } = mjs_core_progress_js;
 const { addDays, gradeOf, parseDay } = mjs_core_dates_js;
-const { freePlan, stepName, stepColor } = mjs_ui_play_js;
+const { freePlan, halfway, goalDots, coinNote, LESSON, lessonColor, lessonTitle } = mjs_ui_play_js;
 const { PARENTS } = mjs_core_log_js;
 const { makeWriter } = mjs_ui_writer_js;
 
@@ -1337,26 +1507,22 @@ view('who', el => {
   acts(el, { pick: async b => { await loadKid(store.state.kids.find(k => k.id === b.dataset.id)); go('home'); }, parent: () => go('pin') });
 });
 
-function top(title, back) { return `<header class="bar"><button class="round" data-act="back" aria-label="もどる">${ICON.back}</button><h1>${title}</h1></header>`; }
-function dailyPlan() {
-  const kid = app.kid, sig = JSON.stringify([kid.settings.ahead, kid.settings.now]), t = kid.today, fresh = t && t.i === 0 && !t.steps[0]?.done && !t.steps[0]?.card; // 親が設定を変えたら、始める前なら組み直す
-  if (t?.date !== today() || (fresh && t.sig !== sig)) { kid.today = { ...buildDaily(kid, app.content), sig }; save(); } return kid.today;
-}
+function top(title) { return `<header class="bar"><button class="round" data-act="back" aria-label="もどる">${ICON.back}</button><h1>${title}</h1></header>`; }
 view('home', el => {
-  const kid = app.kid, plan = dailyPlan(), d = dayState(kid, today()), doneAll = d.done || plan.i >= plan.steps.length, began = plan.i > 0 || plan.steps[0]?.done > 0 || plan.steps[0]?.card > 0;
+  const kid = app.kid, half = halfway(), plan = half || nextLesson(kid, app.content), g = goalState(kid, today(), app.grade), map = monthMap(kid, app.content, today());
   const mon = (parseDay(today()).getDay() + 6) % 7, week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - mon));
   const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !seen.has(e.id));
-  const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: currentUnit(kid, app.content, s, today()) }));
+  const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: activeUnit(kid, app.content, s, today()) }));
   el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span></header>
-  <div class="page homegrid"><section class="today"><div class="thead"><div><h1>${L('きょうの がくしゅう', '今日の学習')}</h1><p>${plan.steps.length === 0 ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : doneAll ? L('ぜんぶ おわったよ。よく がんばったね！', '全部終わったよ。よくがんばったね！') : `${L('だいたい', '約')} ${estimateMinutes({ steps: plan.steps.slice(plan.i) }, app.grade)}${L('ぷん', '分')}`}</p></div>${mascot(doneAll ? 'cheer' : 'smile', kid.color)}</div>
-    ${plan.steps.length ? `<ol class="trail">${plan.steps.map((s, i) => { const c = stepColor(s), st = doneAll || i < plan.i ? 'done' : i === plan.i ? 'now' : ''; return `<li class="${st}" style="--c:${c.c};--s:${c.soft}"><span class="node">${st === 'done' ? ICON.check : s.kind === 'lesson' ? ICON.book : s.kind === 'test' ? ICON.crown : c.i}</span><span class="tl"><b>${renderText(stepName(s))}</b><small>${s.kind === 'lesson' ? L('せつめい', '説明') : `${s.count}${L('もん', '問')}`}</small></span></li>`; }).join('')}<li class="${doneAll ? 'done' : ''} goal"><span class="node">${ICON.flag}</span><span class="tl"><b>${L('ゴール', 'ゴール')}</b></span></li></ol>
-    ${doneAll ? `<button class="btn big" data-act="more">${L('もうすこし やる', 'もう少しやる')}</button>` : `<button class="btn main big go" data-act="start">${began ? L('つづきから', '続きから') : L('はじめる', '始める')}</button>`}` : ''}
+  <div class="page homegrid"><section class="today${g.reached ? ' reached' : ''}"><div class="thead"><div><h1>${g.reached ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('きょうの がくしゅう', '今日の学習')}</h1><p>${!plan ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : g.reached ? L('おしまいで いいよ。もっと やっても いいよ。', '終わりにしてOK。もっとやってもいいよ。') : L(`もくひょうまで あと ${g.left}かい`, `目標まであと${g.left}回`)}</p></div>${mascot(g.reached ? 'cheer' : 'smile', kid.color)}</div>
+    ${plan ? `${goalDots(g)}<div class="nextl" style="--c:${lessonColor(plan.les).c};--s:${lessonColor(plan.les).soft}"><span class="node">${LESSON[plan.les.k][1]}</span><span class="tl"><small>${plan.les.s ? `${L(SUBJECTS[plan.les.s].g, SUBJECTS[plan.les.s].n)}　` : ''}${LESSON[plan.les.k][0]}</small><b>${lessonTitle(plan.les)}</b><small class="mn">${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}</small></span></div>
+    <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : g.reached ? L('もう1かい', 'もう1回') : L('はじめる', '始める')}</button>${coinNote()}` : ''}
+    ${map.subs.length ? `<button class="mapbtn" data-act="map">${ICON.map}<span><b>${map.month}${L('がつの マップ', '月のマップ')}</b><small>${map.left ? L(`こんげつは あと ${map.left}かい`, `今月はあと${map.left}回`) : L('こんげつの ぶんは ぜんぶ おわったよ！', '今月の分は全部終わったよ！')}</small><span class="track"><i style="width:${map.total ? map.n / map.total * 100 : 100}%"></i></span></span></button>` : ''}
     <ul class="week" aria-label="${L('こんしゅう', '今週')}">${week.map((k, i) => `<li class="${kid.days[k]?.done ? 'st' : kid.days[k]?.n ? 'half' : ''}${i === mon ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${kid.days[k]?.done ? ICON.check : ''}</i></li>`).join('')}</ul></section>
   <section class="side">${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
     <h2>${L('じゆうに やる', '自由にやる')}</h2><div class="subs">${subs.map(({ s, m, list, u }) => { const p = list.length ? list.reduce((t, x) => t + unitProgress(kid, app.content.unit(x.unitId)), 0) / list.length : 0; return `<button class="sub" data-act="sub" data-s="${s}" ${list.length ? '' : 'disabled'} style="--c:${m.c};--s:${m.soft}"><span class="sic">${m.i}</span><span class="st"><b>${L(m.g, m.n)}</b><small>${u ? renderText(u.title) : L('じゅんびちゅう', '準備中')}</small><span class="track"><i style="width:${Math.round(p * 100)}%"></i></span></span></button>`; }).join('')}
     <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div></section></div>`;
-  acts(el, { who: () => go('who'), start: () => go('play', { plan }), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters'),
-    more: () => { const list = subs.filter(x => x.u).sort((a, b) => (peekUnit(kid, a.u.unitId).main || '') < (peekUnit(kid, b.u.unitId).main || '') ? -1 : 1); if (list[0]) go('play', { plan: freePlan({ kind: 'unit', unitId: list[0].u.unitId, count: sizeFor(app.grade).unit }) }); } });
+  acts(el, { who: () => go('who'), start: () => go('play', half ? { plan: half } : {}), map: () => go('map'), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters') });
 });
 view('letters', el => {
   const kid = app.kid, marks = book.log.events(kid.id).filter(e => e.type === 'mark'), list = marks.slice(-20).reverse().map(m => ({ m, a: book.log.get(m.ref) })).filter(x => x.a);
@@ -1364,7 +1530,7 @@ view('letters', el => {
   store.state.seen = [...new Set([...(store.state.seen || []), ...marks.map(m => m.id)])].slice(-400); save(); acts(el, { back: () => go('home') });
 });
 view('subject', (el, { s }) => {
-  const kid = app.kid, m = SUBJECTS[s], cur = currentUnit(kid, app.content, s, today()), list = app.content.units.filter(u => u.subject === s && u.ready);
+  const kid = app.kid, m = SUBJECTS[s], cur = activeUnit(kid, app.content, s, today()), list = app.content.units.filter(u => u.subject === s && u.ready);
   el.innerHTML = `${top(L(m.g, m.n))}<div class="page narrow"><ul class="units" style="--c:${m.c};--s:${m.soft}">${list.map(u => { const x = app.content.unit(u.unitId), fin = isFinished(kid, x), p = unitProgress(kid, x); return `<li><button data-act="unit" data-u="${u.unitId}" class="${u.unitId === cur?.unitId ? 'cur' : ''}"><span class="ring" style="--p:${p * 100}">${fin ? ICON.crown : `${Math.round(p * 100)}%`}</span><span><b>${renderText(u.title)}</b><small>${u.unitId === cur?.unitId ? L('いま ここ', '今ここ') : ''}${u.grade !== app.grade ? `　小${u.grade}` : ''}</small></span></button></li>`; }).join('')}</ul></div>`;
   acts(el, { back: () => go('home'), unit: b => go('unit', { id: b.dataset.u }) }); el.querySelector('.cur')?.scrollIntoView({ block: 'center' });
 });
@@ -1392,7 +1558,30 @@ view('write', async (el, { c, set, list }) => {
   return () => w?.stop();
 });
 
-return { dailyPlan };
+return { top };
+})();
+const mjs_ui_map_js = (() => {
+// 今月のマップ：今月の単元のレッスンをならべて見せる。丸を押すと、そのレッスンを始める。
+const { app, view, go, L, acts, today } = mjs_ui_app_js;
+const { mascot, ICON } = mjs_ui_art_js;
+const { SUBJECTS } = mjs_core_content_js;
+const { renderText } = mjs_core_text_js;
+const { monthMap, nodes } = mjs_core_path_js;
+const { top } = mjs_ui_home_js;
+const { LESSON } = mjs_ui_play_js;
+
+const ST = { done: ['おわった', '終わった'], open: ['できる', 'できる'], lock: ['まだ', 'まだ'] };
+view('map', el => {
+  const kid = app.kid, m = monthMap(kid, app.content, today());
+  const node = (x, u) => { const [name, icon] = LESSON[x.k], label = `${name}　${L(...ST[x.st])}`; return x.st === 'open' ? `<li><button class="mn k-${x.k}" data-act="go" data-u="${u.unitId}" data-k="${x.k}" aria-label="${label}">${icon}</button></li>` : `<li><span class="mn ${x.st}" role="img" aria-label="${label}">${x.st === 'done' ? ICON.check : icon}</span></li>`; };
+  el.innerHTML = `${top(`${m.month}${L('がつの マップ', '月のマップ')}`)}<div class="page maps"><section class="maphead"><div><h2>${m.left ? L(`こんげつは あと ${m.left}かい`, `今月はあと${m.left}回`) : L('こんげつの ぶん、ぜんぶ おわり！', '今月の分、全部終わり！')}</h2><span class="track" role="progressbar" aria-valuenow="${m.n}" aria-valuemax="${m.total}" aria-label="${L('こんげつの すすみぐあい', '今月の進み具合')}"><i style="width:${m.total ? m.n / m.total * 100 : 100}%"></i></span><p class="small">${m.left ? L(`${m.total}かいの うち ${m.n}かい おわったよ。`, `${m.total}回のうち${m.n}回終わった。`) : L('ここからは ボーナス。にがてな もんだいや けいさんが でるよ。', 'ここからはボーナス。苦手の復習や計算、漢字が出るよ。')}</p></div>${mascot(m.left ? 'smile' : 'cheer', kid.color)}</section>
+    ${m.left ? '' : `<button class="btn main big wide" data-act="bonus">${ICON.gift}${L('ボーナスを やる', 'ボーナスをやる')}</button>`}
+    <ul class="legend">${['learn', 'drill', 'challenge', 'test'].map(k => `<li><span>${LESSON[k][1]}</span>${LESSON[k][0]}</li>`).join('')}</ul><p class="small">${L('いろの ついた まるを おすと はじまるよ。「まなぶ」が おわると、「れんしゅう」と「ちょうせん」が ひらくよ。', '色のついた丸を押すと始まるよ。「まなぶ」が終わると、「れんしゅう」と「ちょうせん」が開くよ。')}</p>
+    <div class="mapgrid">${m.subs.map(({ s, rows, left }) => { const c = SUBJECTS[s]; return `<section class="card msub" style="--c:${c.c};--s:${c.soft}"><h2><span class="sic">${c.i}</span>${L(c.g, c.n)}<small>${left ? L(`あと ${left}かい`, `あと${left}回`) : L('できた！', '完了！')}</small></h2>${rows.map(r => `<div class="munit"><h3>${renderText(r.unit.title)}</h3><ol class="mpath">${nodes(kid, r, today()).map(x => node(x, r.unit)).join('')}</ol></div>`).join('')}</section>`; }).join('')}</div></div>`;
+  acts(el, { back: () => go('home'), go: b => go('play', { unit: b.dataset.u, kind: b.dataset.k }), bonus: () => go('play') });
+});
+
+return {  };
 })();
 const mjs_core_report_js = (() => {
 // 親の画面に出すまとめ。どの端末でも、同じ記録からは同じものが出る。
@@ -1421,10 +1610,10 @@ function report(kidId, events, today = dayKey()) {
   const free = [...byId.values()].filter(e => e.type === 'answer' && e.qtype === 'free').reverse();
   return { kid, wins, days, marks, streak, free, waiting: free.filter(e => !marks.has(e.id)), answers: [...byId.values()] };
 }
-/** 1日の様子：done 最後までやった / part 途中 / free 自由な練習だけ / none なし */
+/** 1日の様子：goal 今日の目標まで / done 最後までやった（前の形の日） / part 途中 / free 自由な練習だけ / none なし */
 function dayStatus(rep, day) {
-  if (rep.kid.days[day]?.done) return 'done'; const d = rep.days.get(day); if (!d) return 'none';
-  return [...d.sessions.values()].some(s => s.start?.daily) ? 'part' : d.answers.length || d.writes.length || d.lessons.length ? 'free' : 'none';
+  const k = rep.kid.days[day]; if (k?.goal) return 'goal'; if (k?.done) return 'done'; const d = rep.days.get(day); if (!d) return 'none';
+  return [...d.sessions.values()].some(s => s.start?.daily || s.start?.les) ? 'part' : d.answers.length || d.writes.length || d.lessons.length ? 'free' : 'none';
 }
 
 return { report, dayStatus };
@@ -1437,7 +1626,8 @@ const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { renderText, esc, plainText } = mjs_core_text_js;
 const { hashPin } = mjs_core_store_js;
 const { rate, weakUnits, dueKeys, isFinished } = mjs_core_progress_js;
-const { currentUnit, nowSetting } = mjs_core_plan_js;
+const { nowSetting } = mjs_core_plan_js;
+const { activeUnit, goalState, monthMap } = mjs_core_path_js;
 const { addDays, entryForGrade, gradeOf, parseDay } = mjs_core_dates_js;
 const { PARENTS, dayOf } = mjs_core_log_js;
 const { report, dayStatus } = mjs_core_report_js;
@@ -1495,9 +1685,14 @@ const hm = s => s >= 3600 ? `${Math.floor(s / 3600)}時間${Math.round(s % 3600 
 const pct = v => v.n ? `${Math.round(v.ok / v.n * 100)}%` : '—';
 const MD = d => { const x = parseDay(d); return `${x.getMonth() + 1}月${x.getDate()}日（${'日月火水木金土'[x.getDay()]}）`; }, clock = e => { const d = new Date(e.at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const unitName = id => { const u = app.index.units.find(u => u.unitId === id); return u ? renderText(u.title) : esc(id); };
-const STAT = { done: ['最後までやった', 'done'], part: ['途中まで', 'part'], free: ['自由な練習', 'free'], none: ['まだ', 'none'] };
+const STAT = { goal: ['今日の目標まで', 'goal'], done: ['最後までやった', 'done'], part: ['途中まで', 'part'], free: ['自由な練習', 'free'], none: ['まだ', 'none'] };
 const RES = { ok: ['○', '1回で正解'], hint: ['△', 'ヒントや答え直しで正解'], ng: ['×', 'まちがい'], free: ['文', '記述'] }, MK = { a: '◎', b: '○', c: '△' };
-const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '漢字練習' };
+const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '漢字練習', weak: '苦手の復習' };
+const LES = { learn: 'まなぶ', drill: 'れんしゅう', challenge: 'ちょうせん', test: 'まとめテスト', bonus: 'ボーナス' }, BONUS = { weak: '苦手の復習', calc: '計算', kanji: '漢字' };
+/** 1回のレッスンの名前 */
+const lesName = l => `${LES[l.k]}：${l.u ? `${l.s ? SUBJECTS[l.s].n + '「' : '「'}${unitName(l.u)}」` : BONUS[l.b] || ''}`;
+/** その日にやった回数。目標のあとに続けた分も書く */
+const times = d => { const n = d?.les?.length || 0; return !n ? '' : `${n}回${d.goal && n > d.goal ? `（目標のあと${n - d.goal}回）` : ''}`; };
 
 /** 子どもが書いた線。正しい画は黒、まちがえた画は赤 */
 function inkHtml(ink) {
@@ -1535,22 +1730,23 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   const pane = $(el, '.pane'), last = n => Array.from({ length: n }, (_, i) => addDays(T, i - n + 1));
   if (tab === 'none') pane.innerHTML = `<div class="card"><h2>まだ記録が届いていません</h2><p>「控え・同期」で子どもの端末とつなぐか、控えを読み込んでください。</p><p class="small">${syncLine()}</p></div>`;
   else if (tab === 'look') {
-    const d = kid.days[T] || { sec: 0, n: 0, ok: 0 }, mon = addDays(T, -((parseDay(T).getDay() + 6) % 7)), week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), w = rate(kid, week), d14 = last(14), max = Math.max(1200, ...d14.map(k => kid.days[k]?.sec || 0)), st = STAT[dayStatus(rep, T)];
-    pane.innerHTML = `<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
-      <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><ul class="week">${week.map((k, i) => `<li class="${{ done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${dayStatus(rep, k) === 'done' ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
-      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は「きょうの学習」を最後までやった日。かしコインは全部で ${kid.coins}枚。</p></div></div>`;
+    const d = kid.days[T] || { sec: 0, n: 0, ok: 0 }, mon = addDays(T, -((parseDay(T).getDay() + 6) % 7)), week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), w = rate(kid, week), d14 = last(14), map = monthMap(kid, app.content, T), gs = goalState(kid, T, g), max = Math.max(1200, ...d14.map(k => kid.days[k]?.sec || 0)), st = STAT[dayStatus(rep, T)];
+    pane.innerHTML = `<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><p>レッスン <b>${times(d) || '0回'}</b>${gs.reached ? '' : `・目標まであと${gs.left}回`}</p><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
+      <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><p>レッスン <b>${w.les}回</b></p><ul class="week">${week.map((k, i) => `<li class="${{ goal: 'st', done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${/goal|done/.test(dayStatus(rep, k)) ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
+      <div class="card"><h2>${map.month}月の進み具合</h2><p><b>${map.n}</b> / ${map.total}回　${map.left ? `あと${map.left}回` : '今月の分は全部終わりました（続きはボーナス）'}</p>${map.subs.map(x => `<div class="prow"><span>${SUBJECTS[x.s].n}</span><span class="track"><i style="width:${x.total ? x.n / x.total * 100 : 100}%;background:${SUBJECTS[x.s].c}"></i></span><b>${x.n}</b><small>/ ${x.total}回</small></div>`).join('')}<p class="small">回数は、今月の単元の問題の数から決まります。1回は3〜5分の見こみです（計算の値で、子どもで測ったものではありません）。</p></div>
+      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。かしコインは全部で ${kid.coins}枚。</p></div></div>`;
   } else if (tab === 'days' && day) {
     const D = rep.days.get(day), all = D?.answers || [], list = only ? all.filter(e => e.result !== 'ok') : all, dd = kid.days[day] || { sec: 0, n: 0, ok: 0 };
-    pane.innerHTML = `<p><button class="btn" data-act="alldays">${ICON.back}日の一覧</button></p><h2>${MD(day)}　<span class="pill ${STAT[dayStatus(rep, day)][1]}">${STAT[dayStatus(rep, day)][0]}</span></h2><p>${hm(dd.sec)}、${dd.n}問中 ${dd.ok}問を1回で正解${D?.sessions.size ? `。学習：${[...D.sessions.values()].map(x => `${x.start ? clock(x.start) : '？'}〜${x.end ? clock(x.end) + (x.end.done ? '（最後まで）' : '（途中まで）') : '（途中）'}`).join('、')}` : ''}</p>${D?.lessons.length ? `<p class="small">読んだ説明：${[...new Set(D.lessons.map(l => unitName(l.unitId)))].join('、')}</p>` : ''}${D?.tests.map(t => `<p><b>まとめテスト</b> ${unitName(t.unitId)}：${t.score} / ${t.total}</p>`).join('') || ''}
+    pane.innerHTML = `<p><button class="btn" data-act="alldays">${ICON.back}日の一覧</button></p><h2>${MD(day)}　<span class="pill ${STAT[dayStatus(rep, day)][1]}">${STAT[dayStatus(rep, day)][0]}</span></h2><p>${hm(dd.sec)}、${dd.n}問中 ${dd.ok}問を1回で正解${dd.les ? `。レッスン ${times(dd)}` : ''}</p>${D?.sessions.size ? `<ul class="plain sess">${[...D.sessions.values()].map(x => { const l = (x.start || x.end).les; return `<li><span>${x.start ? clock(x.start) : '？'}〜${x.end ? clock(x.end) : ''}　${l ? lesName(l) : (x.start || x.end).daily ? 'きょうの学習' : '自由な練習'}</span><small>${x.end?.done ? '終わりまで' : '途中まで'}</small></li>`; }).join('')}</ul>` : ''}${D?.lessons.length ? `<p class="small">読んだ説明：${[...new Set(D.lessons.map(l => unitName(l.unitId)))].join('、')}</p>` : ''}${D?.tests.map(t => `<p><b>まとめテスト</b> ${unitName(t.unitId)}：${t.score} / ${t.total}</p>`).join('') || ''}
       <div class="seg sm"><button data-act="only" data-v="0" aria-pressed="${!only}">全部（${all.length}）</button><button data-act="only" data-v="1" aria-pressed="${only}">1回で正解しなかったもの（${all.filter(e => e.result !== 'ok').length}）</button></div><div class="items">${list.map(e => item(e, rep)).join('') || '<p class="card">問題の記録はありません。</p>'}</div>${D?.writes.length ? `<h2>自由な書き順練習</h2><div class="cards2">${D.writes.map(w => `<div class="card wcard">${inkHtml(w.ink || [])}<b>${esc(w.ch)}</b><small>${w.ok ? '○ 正しく書けた' : '△ まちがいあり'}</small></div>`).join('')}</div>` : ''}`;
   } else if (tab === 'days') {
     const ds = [...rep.days.keys()].filter(k => dayStatus(rep, k) !== 'none').sort().reverse().slice(0, 120);
-    pane.innerHTML = ds.length ? `<ul class="units dayl">${ds.map(k => { const d = kid.days[k] || { sec: 0, n: 0, ok: 0 }, x = STAT[dayStatus(rep, k)]; return `<li><button data-act="day" data-d="${k}"><span><b>${MD(k)}</b><small>${hm(d.sec)}・${d.n}問・1回で正解 ${pct(d)}</small></span><span class="pill ${x[1]}">${x[0]}</span></button></li>`; }).join('')}</ul>` : '<p class="card">まだ記録がありません。</p>';
+    pane.innerHTML = ds.length ? `<ul class="units dayl">${ds.map(k => { const d = kid.days[k] || { sec: 0, n: 0, ok: 0 }, x = STAT[dayStatus(rep, k)]; return `<li><button data-act="day" data-d="${k}"><span><b>${MD(k)}</b><small>${d.les ? `${times(d)}・` : ''}${hm(d.sec)}・${d.n}問・1回で正解 ${pct(d)}</small></span><span class="pill ${x[1]}">${x[0]}</span></button></li>`; }).join('')}</ul>` : '<p class="card">まだ記録がありません。</p>';
   } else if (tab === 'rate') {
     const m = rate(kid, last(30)), weak = weakUnits(kid, app.content).slice(0, 6), us = Object.entries(kid.units).filter(([, u]) => u.n).sort((a, b) => (b[1].last || '') < (a[1].last || '') ? -1 : 1);
     pane.innerHTML = `<div class="cols"><div class="card"><h2>教科ごと（30日。1回での正答率）</h2>${subjectsFor(g).map(x => { const v = m.sub[x] || { n: 0, ok: 0 }; return `<div class="prow"><span>${SUBJECTS[x].n}</span><span class="track"><i style="width:${v.n ? v.ok / v.n * 100 : 0}%;background:${SUBJECTS[x].c}"></i></span><b>${pct(v)}</b><small>${v.n}問</small></div>`; }).join('')}</div>
       <div class="card"><h2>苦手な単元</h2>${weak.length ? `<ul class="plain">${weak.map(x => `<li><span>${SUBJECTS[x.unit.subject].n}：${renderText(x.unit.title)}</span><b>${Math.round(x.rate * 100)}%</b></li>`).join('')}</ul>` : '<p class="small">まだありません（5問以上やって、正答率75%より低い単元が出ます）。</p>'}<p class="small">まちがい直しを待っている問題：今日 ${dueKeys(kid, T).length}問、全部で ${Object.values(kid.q).filter(r => r.due).length}問。翌日に自動で出ます。</p></div>
-      <div class="card"><h2>今の単元</h2><ul class="plain">${subjectsFor(g).map(x => { const u = currentUnit(kid, app.content, x, T); return `<li><span>${SUBJECTS[x].n}：${u ? renderText(u.title) : '準備中'}</span></li>`; }).join('')}</ul></div>
+      <div class="card"><h2>今の単元</h2><ul class="plain">${subjectsFor(g).map(x => { const u = activeUnit(kid, app.content, x, T); return `<li><span>${SUBJECTS[x].n}：${u ? renderText(u.title) : '準備中'}</span></li>`; }).join('')}</ul></div>
       <div class="card"><h2>単元ごと（やった順）</h2>${us.length ? `<ul class="plain">${us.map(([uid, u]) => { const c = app.content.unit(uid), t = u.tests.reduce((a, t) => t.total && t.score / t.total > (a ? a.score / a.total : -1) ? t : a, null); return `<li><div>${c ? SUBJECTS[c.subject].n + '：' : ''}${unitName(uid)}<br><small>${u.n}問・今の難しさ ${['', '基本', '標準', '応用'][u.level]}${t ? `・テスト最高 ${t.score}/${t.total}` : ''}${c && isFinished(kid, c) ? '・終わった' : ''}</small></div><b>${pct(u)}</b></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div></div>`;
   } else if (tab === 'free') {
     const seen = rep.free.filter(e => rep.marks.has(e.id)).slice(0, 40);
@@ -1582,6 +1778,7 @@ return { exportFile };
 })();
 const mjs_ui_main_js = (() => {
 const { book, store, go, app, getData, loadKid, openBook, parentOnly } = mjs_ui_app_js;
+
 
 
 
