@@ -245,7 +245,7 @@ const FOES = { sansu: ['kazu', 'katachi'], kokugo: ['moji', 'yomi'], rika: ['naz
 /** そのレッスンの敵。やった回数で決まるので、予告と同じ敵が、どの端末でも出る */
 const foeFor = (kid, les) => { if (les.k === 'test') return 'moyan'; const l = FOES[les.b === 'weak' ? 'other' : les.s] || FOES.other; return l[peekHero(kid).n % l.length]; };
 
-return { HERO_OF, HELPER, heroFor, teamFor, LESSON_XP, levelOf, stageOf, peekHero, heroInfo, heroAnswer, heroLesson, raceTarget, heroRace, heroRank, heroBuy, nextPart, lessonCoins, teamReady, FOES, foeFor };
+return { HERO_OF, HELPER, heroFor, teamFor, LESSON_XP, levelOf, stageOf, peekHero, heroInfo, heroAnswer, heroLesson, raceTarget, heroRace, heroRank, heroBuy, nextPart, lessonCoins, teamReady, FOES, foeFor, HEROES, PART_COST, STAGE_LV };
 })();
 const mjs_core_number_js = (() => {
 // 分数のまま計算する小さな数の道具（0.1+0.2 のようなずれを出さない）。
@@ -318,10 +318,12 @@ const within = (v, range) => !range || (v >= range[0] && v <= range[1]);
 function addLow(a, b) { // さくらんぼ計算の言葉
   const big = Math.max(a, b), small = Math.min(a, b), need = 10 - big;
   if (big < 10 && a + b > 10) return { hints: [`${big}は あと いくつで 10に なるかな？`, `${small}を ${need}と ${small - need}に わけよう。`], explain: `${big}は あと ${need}で 10。${small}を ${need}と ${small - need}に わける。\n${big}＋${need}＝10、10と ${small - need}で ${a + b}。` };
+  if (a + b <= 10) return { hints: [`${big}の つぎから、${small}かい かぞえて すすもう。`, `${big}こに ${small}こ ふえると いくつかな？`], explain: `${big}に ${small}を たすと ${a + b}。` };
   return { hints: ['10の まとまりと ばらに わけて かんがえよう。', `${big}から ${small} ふえると いくつかな？`], explain: `${big}に ${small}を たすと ${a + b}。` };
 }
 function subLow(a, b) {
   if (a > 10 && a < 20 && b < 10 && b > a - 10) { const o = a - 10; return { hints: [`${a}を 10と ${o}に わけよう。`, `10から ${b}を ひくと いくつ？ のこった ${o}も たすよ。`], explain: `${a}を 10と ${o}に わける。10−${b}＝${10 - b}。\n${10 - b}＋${o}＝${a - b}。` }; }
+  if (a <= 10) return { hints: [`${a}から、${b}かい かぞえて もどろう。`, `${b}に いくつ たすと ${a}に なるかな？`], explain: `${a}から ${b}を とると ${a - b}。\nたしかめ：${a - b}＋${b}＝${a}。` };
   return { hints: ['おなじ くらいどうしで ひこう。', a > 20 && b < 10 && a % 10 >= b ? `10の たばは そのまま。${a % 10}から ${b}を ひこう。` : `${b}に いくつ たすと ${a}に なるかな？`], explain: `${a}から ${b}を とると ${a - b}。\nたしかめ：${a - b}＋${b}＝${a}。` };
 }
 const carry = (a, b) => (a % 10) + (b % 10) >= 10;
@@ -526,7 +528,7 @@ function rankGoal(kid, day) {
   return subjectsFor(gradeOf(kid, day)).map(s => rankInfo(kid, s, day)).filter(i => i.tier != null && i.best < 6).map(i => ({ s: i.s, to: i.best + 1, left: (i.best + 1) * 100 - i.score, at: i.best === i.tier ? i.at : 0 })).sort((a, b) => a.left - b.left)[0] || null;
 }
 
-return { TIERS, MEASURE, HOLD, DROP_DAYS, peekRank, rankAnswer, rankEnd, rankExam, rankInfo, rankAdvice, rankGoal };
+return { TIERS, MEASURE, HOLD, DROP_DAYS, peekRank, rankAnswer, rankEnd, rankExam, rankInfo, rankAdvice, rankGoal, TIER_NAME };
 })();
 const mjs_core_plan_js = (() => {
 // 何を出すか：今の単元、次の1問。1回ずつのレッスンと今月のマップは path.js。
@@ -837,7 +839,7 @@ function goldSigns(kid, today, since = '') {
   return { back: pick(g.back).map(([d]) => d), ahead: Object.keys(kid.days).filter(d => d > today && kid.days[d].n), fast: pick(g.fast).reduce((t, [, n]) => t + n, 0), many };
 }
 
-return { GOLD_DAYS, peekGold, monthCap, yearFor, capFor, goldSet, goldBase, tooFast, goldPin, testDup, goldTest, goldFix, goldEnd, goldAct, goldMonth, BAR_YEN, stepYen, goldAsks, goldInfo, goldSigns };
+return { GOLD_DAYS, peekGold, monthCap, yearFor, capFor, goldSet, goldBase, tooFast, goldPin, testDup, goldTest, goldFix, goldEnd, goldAct, goldMonth, BAR_YEN, stepYen, goldAsks, goldInfo, goldSigns, YEAR_MAX, FIX, goldBar };
 })();
 const mjs_core_log_js = (() => {
 // 記録のもと。1つ1つのできごとを、消さずに足していく。今の状態（進み具合・コイン・間違い直しの日）は、これを順に当てはめれば作り直せる。
