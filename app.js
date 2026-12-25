@@ -1281,41 +1281,276 @@ function makeSync({ log, transport, onChange = () => {}, onOrder = () => {} }) {
 
 return { BATCH, slice, makeSync };
 })();
-const mjs_ui_sound_js = (() => {
-// 効果音（その場で合成）と、端末の読み上げ。
-let ctx = null;
-const soundState = { on: true };
-function tone(freq, at, len, type = 'sine', vol = .12) {
-  const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = freq;
-  g.gain.setValueAtTime(0, ctx.currentTime + at); g.gain.linearRampToValueAtTime(vol, ctx.currentTime + at + .015); g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + at + len);
-  o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + len + .02);
-}
-function play(name) {
-  if (!soundState.on) return;
-  try {
-    ctx ||= new (globalThis.AudioContext || globalThis.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume();
-    if (name === 'ok') { tone(784, 0, .16, 'triangle'); tone(1175, .1, .3, 'triangle'); }
-    else if (name === 'ng') { tone(330, 0, .18); tone(277, .13, .25); }
-    else if (name === 'stroke') tone(988, 0, .07, 'triangle', .06);
-    else if (name === 'done') [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .12, .35, 'triangle'));
-  } catch { /* 音が出せない端末では鳴らさない */ }
-}
-const canSpeak = () => 'speechSynthesis' in globalThis && typeof SpeechSynthesisUtterance === 'function';
-/** その言葉の声があるか。声の一覧がまだ来ていない時は null（わからない） */
-function hasVoice(lang) { if (!canSpeak()) return false; const v = speechSynthesis.getVoices(); return v.length ? v.some(x => x.lang.replace('_', '-').toLowerCase().startsWith(lang.slice(0, 2).toLowerCase())) : null; }
-const GOOD = /Samantha|Ava|Allison|Kyoko|O-?ren|Google US|Natural|Aria|Nanami/i;
-function speak(text, lang = 'en-US', rate = .9) {
-  if (!canSpeak()) return false;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.rate = rate;
-  const vs = speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
-  const v = vs.find(v => GOOD.test(v.name) && v.lang.replace('_', '-') === lang) || vs.find(v => v.lang.replace('_', '-') === lang) || vs[0]; if (v) u.voice = v;
-  speechSynthesis.speak(u); return true;
-}
-const hush = () => { if (canSpeak()) speechSynthesis.cancel(); };
-if (canSpeak()) speechSynthesis.getVoices();
+const mjs_core_yomi_js = (() => {
+// 国語の聞き取りで、日本語の声に渡す文。画面の文（content/）は変えない。
+// ひらがなだけの文は、声が助詞や言葉の切れ目をまちがえるので、漢字かな交じりにしたものを渡す。
+// 「きょう」「けさ」などは、漢字にすると「こんにち」と読む声があるので、かなのままにする。
+// 聞き取りの文を足した・変えた時は、ここも1つずつ見て直す（tests/yomi.test.mjs が落ちて教える）。
+const SAY = new Map(Object.entries({
+  // 小1
+  'ぼくは けさ、7じに おきました。': '僕は、けさ、7時に起きました。',
+  'わたしの すきな くだものは、いちごです。': '私の好きな果物は、イチゴです。',
+  'あしたは、おにいちゃんと こうえんに いきます。': 'あしたは、お兄ちゃんと公園に行きます。',
+  'ねこが 3びき、ねて います。': '猫が三匹、寝ています。',
+  'あしたは、ぼうしを もって きて ください。': 'あしたは、帽子を持ってきてください。',
+  'きょうは、こうていで なわとびを しましょう。': 'きょうは、校庭で縄跳びをしましょう。',
+  'みんなで、はを みがきましょう。': 'みんなで、歯を磨きましょう。',
+  'はじめに 手を あらいます。つぎに おやつを たべます。': '初めに、手を洗います。次に、おやつを食べます。',
+  'はじめに かおを あらい、つぎに ふくを きて、さいごに ごはんを たべます。': '初めに、顔を洗い、次に、服を着て、最後に、ご飯を食べます。',
+  'えんぴつと、けしごむを もって きて ください。': '鉛筆と、消しゴムを持ってきてください。',
+  'きょうの たいいくは、ボールなげを します。': 'きょうの体育は、ボール投げをします。',
+  'あしたは、8じはんに こうていに あつまりましょう。': 'あしたは、8時半に校庭に集まりましょう。',
+  'ゆうは、にちようびに おばあちゃんの うちへ いきました。': 'ユウは、日曜日に、おばあちゃんのうちへ行きました。',
+  'わたしの ねこは、くろくて、しっぽが ながいです。なまえは くうです。': '私の猫は、黒くて、しっぽが長いです。名前は、クウです。',
+  'きのう、ぼくと けんと みきの 3にんで おにごっこを しました。': 'きのう、僕と、ケンと、ミキの三人で、鬼ごっこをしました。',
+  '6じに おきて、7じに ごはんを たべて、7じはんに いえを でました。': '6時に起きて、7時にご飯を食べて、7時半に、いえを出ました。',
+  'あしたは ずこうで、あきばこと セロハンテープが いります。': 'あしたは、図工で、空き箱と、セロハンテープが要ります。',
+  'わたしは 6じに おきました。': '私は、6時に起きました。',
+  'ぼくの すきな どうぶつは、ぞうです。': '僕の好きな動物は、ゾウです。',
+  'あしたは、すいとうを もって きて ください。': 'あしたは、水筒を持ってきてください。',
+  'はじめに いすを かたづけます。つぎに そうじを します。': '初めに、椅子を片付けます。次に、掃除をします。',
+  '10じに こうえんの まえに あつまりましょう。': '10時に、公園の前に集まりましょう。',
+  'きのう、ゆいと はるが すなばで あそびました。': 'きのう、ユイと、ハルが、砂場で遊びました。',
+  'すずめ': 'スズメ', 'ケーキ': 'ケーキ', 'プール': 'プール', 'タオル': 'タオル', 'おじいさん': 'おじいさん', 'きって': '切手', 'ゆき': '雪',
+  // 小5
+  'みなさん、来週の遠足は水曜日です。集合は朝8時、場所は昇降口の前です。雨がふった場合は、木曜日にします。お弁当と水とうを忘れないでください。': 'みなさん、来週の遠足は、水曜日です。集合は、朝8時、場所は、しょうこう口の前です。雨がふった場合は、木曜日にします。お弁当と水筒を忘れないでください。',
+  'わたしは、図書室の本の返し方を変えたいと思います。今は、返す場所が一つしかありません。昼休みは列ができて、本を借りる時間が短くなっています。そこで、返すための箱を一つ増やすことを提案します。': '私は、図書室の本の返しかたを変えたいと思います。今は、返す場所が一つしかありません。昼休みは列ができて、本を借りる時間が短くなっています。そこで、返すための箱を、一つ増やすことを提案します。',
+  '田中さん、今日はお時間をいただきありがとうございます。わたしたちは、町の昔のくらしを調べています。そこで、子どもの頃の遊びについて教えてください。': '田中さん、きょうは、お時間をいただき、ありがとうございます。私たちは、まちの、昔の暮らしを調べています。そこで、子どもの頃の遊びについて、教えてください。',
+  'ぼくは、給食の残りを減らすには、量を調節できるようにするのがいいと思います。食べきれないときに、先に少なくもらえるからです。': '僕は、給食の残りを減らすには、量を調節できるようにするのがいいと思います。食べきれないときに、先に少なくもらえるからです。',
+  '春はあけぼの。': '春は、あけぼの。',
+  'つれづれなるままに、日ぐらし硯に向かいて': 'つれづれなるままに、ひぐらし、すずりに向かいて',
+  // 小6
+  '給食の残りを減らすために、苦手なものは少なめによそってもらうのがよいと思います。': '給食の残りを減らすために、苦手なものは、少なめによそってもらうのがよいと思います。',
+  'わたしは、学級文庫を増やすことに賛成です。調べ学習の時に使える本が足りないからです。': '私は、学級文庫を増やすことに賛成です。調べ学習の時に使える本が足りないからです。',
+  '遠足の行き先は、科学館がよいと思います。雨でも見学できるからです。': '遠足の行き先は、科学館がよいと思います。雨でも見学できるからです。',
+  '山田さんの意見に賛成です。さらに付け加えると、ごみ箱に絵をつけると、下級生にも分かりやすいと思います。': '山田さんの意見に賛成です。さらに付け加えると、ゴミ箱に絵を付けると、下級生にも分かりやすいと思います。',
+  '朝の読書の時間を増やすことに反対です。係の仕事をする時間が足りなくなるからです。': '朝の読書の時間を増やすことに反対です。係の仕事をする時間が、足りなくなるからです。',
+}));
+const SAID = [...SAY.keys()];
+const sayText = s => SAY.get(s) ?? s;
 
-return { soundState, play, canSpeak, hasVoice, speak, hush };
+return { SAID, sayText };
+})();
+const mjs_ui_sound_js = (() => {
+// 聞き取りの問題と、英語の言葉・文の音。端末の声で読む。日本語の問題文などは読まない（docs/指示/29.md の「変更」）。
+const { sayText } = mjs_core_yomi_js;
+/** 効果音を出すか。効果音は sfx.js、曲は bgm.js */
+const soundState = { on: true };
+const can = () => 'speechSynthesis' in globalThis && typeof SpeechSynthesisUtterance === 'function', wait = ms => new Promise(r => setTimeout(r, ms));
+// 聞き取りにくい声（Eddy・Rocko など）が入っている端末がある。落ち着いた声を先に選ぶ
+const GOOD = /Samantha|Ava|Allison|Kyoko|O-?ren|Hattori|Google|Natural|Aria|Jenny|Nanami|Enhanced|Premium|拡張|プレミアム/i, POOR = /Eddy|Flo\b|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley|Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Fred|Good News|Jester|Junior|Kathy|Organ|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox|Compact/i;
+const langOf = v => v.lang.replace('_', '-').toLowerCase();
+/** その言語の声を、良い順に並べる。別の言語の声は入れない。通信がいる声は、同じ良さなら後にする */
+function rankVoices(voices, lang) {
+  const point = v => (langOf(v) === lang.toLowerCase() ? 4 : 0) + (POOR.test(v.name) ? -8 : 0) + (GOOD.test(v.name) ? 2 : 0) + (v.localService === false ? -1 : 0) + (v.default ? .5 : 0);
+  return voices.filter(v => langOf(v).startsWith(lang.slice(0, 2).toLowerCase())).map((v, i) => [point(v), i, v]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[2]);
+}
+const LETTERS = /^[A-Z](?:, ?[A-Z])*\.?$/, ANSWER = /^(?!Please\b)/, STOP = /[.?!]$/, SHORT = /^(Mr|Ms|Mrs|P\.E)\.$/; // 後読みの正規表現は、少し前の iPad で画面ごと止まるので使わない
+/** 読む文を、息つぎごとに分ける。[文, 話す人（0・1）, 後ろの間（ミリ秒）]。
+ *  つづり（B, O, O, K.）は1文字ずつ。二人の会話は、質問の文までが1人目、その後が2人目 */
+function lines(text, lang = 'en-US') {
+  if (lang.startsWith('ja')) return (sayText(text).match(/[^。？！]+[。？！]*/g) || []).map(s => [s, 0, 350]);
+  const all = text.replace(/[’‘]/g, "'").replace(/^([A-Z][a-z]+): /, '$1. ').split(/\s+/).filter(Boolean).reduce((a, w) => { const p = a.at(-1)?.split(' ').at(-1); if (p && (!STOP.test(p) || SHORT.test(p))) a[a.length - 1] += ' ' + w; else a.push(w); return a; }, []), ask = all.findIndex(s => s.endsWith('?')), two = ask >= 0 && ask < all.length - 1 && ANSWER.test(all[ask + 1]);
+  return all.flatMap((s, i) => { const who = two && i > ask ? 1 : 0, gap = two && i === ask ? 700 : 350; return LETTERS.test(s) ? s.match(/[A-Z]/g).map((c, k, a) => [c, who, k < a.length - 1 ? 250 : gap]) : [[s, who, gap]]; });
+}
+/** 声の一覧。後から届く端末では、少し待つ。待っても空なら、空のまま返す（一覧を出さないのに声は出る端末がある） */
+async function voices(ms = 2000) { let v = speechSynthesis.getVoices(); for (let t = 0; !v.length && t < ms; t += 100) { await wait(100); v = speechSynthesis.getVoices(); } return v; }
+let turn = 0, keep = null; // keep：読み終わるまで持っておく（捨てられると、途中で止まる端末がある）
+const hush = () => { turn++; if (can()) speechSynthesis.cancel(); };
+/** 声で読む。終わったら 'ok'。声が出ない端末は 'none'。別の音や画面に変わった時は 'stop'。
+ *  触る前で、まだ鳴らせない時は 'wait'（auto の時だけ）。started は、音が鳴り始めた時に1回呼ぶ */
+async function say(text, { lang = 'en-US', rate = .9, auto = false, started, patience = 5000 } = {}) {
+  if (!can()) return 'none';
+  const busy = speechSynthesis.speaking && keep; hush(); const me = turn; let list = speechSynthesis.getVoices();
+  if (!list.length) list = await voices(); if (busy) await wait(80); if (me !== turn) return 'stop'; // 止めてすぐ話すと、始めが切れる端末がある
+  const best = rankVoices(navigator.onLine === false ? list.filter(v => v.localService !== false) : list, lang); if (list.length && !best.length) return 'none';
+  const one = best[0], other = best.find(v => v.name !== one.name && langOf(v) === langOf(one) && !POOR.test(v.name) && (v.localService !== false || one.localService === false)), slow = rate < .8; let on = false;
+  const read = ([s, who]) => new Promise(end => {
+    const u = keep = new SpeechSynthesisUtterance(s), v = who && other || one, t = []; const stop = r => { t.forEach(clearTimeout); end(r); };
+    u.lang = v ? v.lang.replace('_', '-') : lang; if (v) u.voice = v; u.rate = rate; if (who && !other) u.pitch = 1.3;
+    u.onstart = () => { clearTimeout(t[0]); if (!on && me === turn) { on = true; started?.(); } };
+    u.onend = () => { u.onstart(); stop('ok'); };
+    u.onerror = e => stop(me !== turn || /interrupted|canceled/.test(e.error) ? 'stop' : e.error === 'not-allowed' ? 'wait' : 'none');
+    t.push(setTimeout(() => stop(auto ? 'wait' : 'none'), patience), setTimeout(() => stop(on ? 'ok' : 'none'), patience + 4000 + s.length * 400 / rate)); speechSynthesis.speak(u);
+  });
+  for (const [i, l] of lines(text, lang).entries()) {
+    if (i) await wait(0); const r = await read(l); if (me !== turn) return 'stop'; if (r !== 'ok') { speechSynthesis.cancel(); return r; }
+    await wait(l[2] * (slow ? 1.8 : 1)); if (me !== turn) return 'stop';
+  }
+  keep = null; return 'ok';
+}
+if (can()) speechSynthesis.getVoices(); // 先に頼んでおくと、最初の問題に間に合う
+
+return { soundState, rankVoices, lines, hush, say };
+})();
+const mjs_ui_sfx_js = (() => {
+// 効果音。全部 Web Audio でその場で作る（音のファイルはない。通信なしで鳴る。どの作品の音にも似せず、自分たちで決めた形だけ）。
+//   play('ok', { n: 3 }) のように呼ぶ。大きさは LEVEL で決め、tests/sfx.mjs で書き出して測る（割れ・長さ・大きさ）。
+//   iPhone・iPad は、最初に触るまで音が出ない。unlock() を触った時に呼ぶ（wake で自動）
+const audio = { sfx: true, seen: null /* 試験が、鳴らした音を数えるため */, ctx: null, out: null };
+
+/* ---- 音の道具。o は { c 音の機械, out 出口, t 始まる時刻, r いつも同じ乱数, wet 響きへの口 } ---- */
+const midi = n => 440 * 2 ** ((n - 69) / 12);
+const seeded = s => () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 2 ** 32; };
+/** 強弱の形：a 秒で立ち上がり、d 秒で消える */
+function shape(o, at, a, d, v) { const g = o.c.createGain(), t = o.t + at; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.setTargetAtTime(0, t + a, d / 5); return g; }
+function run(o, n, g, at, len, wet = 0) { n.connect(g).connect(o.out); if (wet) { const w = o.c.createGain(); w.gain.value = wet; g.connect(w).connect(o.wet); } n.start(o.t + at); n.stop(o.t + at + len); }
+/** 1つの波。to があれば、高さがすべって変わる */
+function wave(o, f, at, d, v, { type = 'sine', a = .004, to, slide = d, wet = 0 } = {}) { const n = o.c.createOscillator(); n.type = type; n.frequency.setValueAtTime(f, o.t + at); if (to) n.frequency.exponentialRampToValueAtTime(to, o.t + at + slide); run(o, n, shape(o, at, a, d, v), at, a + d * 1.5, wet); }
+/** 木琴：丸い音と、すぐ消える高い音 */
+const wood = (o, n, at, v = .3, d = .35) => { const f = midi(n); wave(o, f, at, d, v, { wet: .25 }); wave(o, f * 3.93, at, d * .22, v * .32); wave(o, f * 9.2, at, .035, v * .12); };
+/** 鈴・グロッケン：少しずれた倍音を重ねる */
+const bell = (o, n, at, v = .2, d = .7) => { const f = midi(n); [[1, 1, 1], [2.003, .5, .7], [3.01, .22, .45], [5.41, .12, .22]].forEach(([k, a, l]) => { if (f * k < 15000) wave(o, f * k, at, d * l, v * a, { wet: .35 }); }); };
+/** やわらかい和音（のこぎり波を2つずらし、こもらせる） */
+function pad(o, notes, at, d, v = .1, bright = 1800) {
+  const f = o.c.createBiquadFilter(), g = shape(o, at, .05, d, v), t = o.t + at; f.type = 'lowpass'; f.frequency.setValueAtTime(bright * .4, t); f.frequency.linearRampToValueAtTime(bright, t + .12); f.frequency.setTargetAtTime(bright * .3, t + .15, d / 3); f.connect(g).connect(o.out); const w = o.c.createGain(); w.gain.value = .4; g.connect(w).connect(o.wet);
+  for (const n of notes) for (const c of [-6, 6]) { const s = o.c.createOscillator(); s.type = 'sawtooth'; s.frequency.value = midi(n); s.detune.value = c; s.connect(f); s.start(t); s.stop(t + .05 + d * 1.5); }
+}
+let noiseOf = new WeakMap();
+const noise = o => { let b = noiseOf.get(o.c); if (!b) { b = o.c.createBuffer(1, o.c.sampleRate, o.c.sampleRate); const d = b.getChannelData(0), r = seeded(7); for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1; noiseOf.set(o.c, b); } return b; };
+/** 風・こすれる音：雑音を、高さの動くしぼりに通す */
+function air(o, f, to, at, d, v, { q = 1.2, a = .02, type = 'bandpass', wet = 0 } = {}) { const n = o.c.createBufferSource(), l = o.c.createBiquadFilter(); n.buffer = noise(o); n.loop = true; l.type = type; l.Q.value = q; l.frequency.setValueAtTime(f, o.t + at); l.frequency.exponentialRampToValueAtTime(to, o.t + at + d); n.connect(l); const g = shape(o, at, a, d, v); l.connect(g).connect(o.out); if (wet) { const w = o.c.createGain(); w.gain.value = wet; g.connect(w).connect(o.wet); } n.start(o.t + at, o.r() * .5); n.stop(o.t + at + a + d * 1.5); }
+/** 低い「どん」。小さなスピーカーでも聞こえるように、上の音も少し足す */
+const drum = (o, at, v = .5, f = 150, d = .22) => { wave(o, f, at, d, v * .7, { to: f * .45, slide: d * .7 }); wave(o, f * 4.4, at, d * .6, v * .5, { type: 'triangle', to: f * 2.6 }); air(o, 1500, 500, at, .08, v * .9, { a: .002 }); };
+/** ゆがみ：低い音に上の倍音を足し、小さなスピーカーでも「重さ」が聞こえるようにする */
+const bite = new WeakMap();
+function hot(o, g) { const w = o.c.createWaveShaper(); let k = bite.get(o.c); if (!k) { k = new Float32Array(1025).map((_, i) => Math.tanh((i / 512 - 1) * 4)); bite.set(o.c, k); } w.curve = k; const l = o.c.createGain(); l.gain.value = g; w.connect(l).connect(o.out); const r = o.c.createGain(); r.gain.value = g * .35; w.connect(r).connect(o.wet); return { ...o, out: w }; }
+/** 大きな「ドォン」：下がる低音をゆがませ、短い打撃と長い余韻を重ねる */
+const boom = (o, at, v = .5, d = .7, f = 105) => { wave(hot(o, v * .34), f * 1.5, at, d, .8, { to: f * .55, slide: d * .5 }); wave(o, f, at, d, v * .5, { to: f * .5, slide: d * .4 }); air(o, 1700, 320, at, .16, v * .7, { a: .002, wet: .5 }); wave(o, f * 5.1, at, .12, v * .3, { type: 'triangle', to: f * 2.4 }); };
+/** 金管のような音：のこぎり波を4つ重ね、息を入れるように明るくなる。1音ごとにはっきり出し、少しゆれる */
+function brass(o, notes, at, d, v = .12, bright = 2600, a = .05) {
+  const f = o.c.createBiquadFilter(), g = o.c.createGain(), w = o.c.createGain(), t = o.t + at, p = g.gain; f.type = 'lowpass'; f.Q.value = 1.1; f.frequency.setValueAtTime(260, t); f.frequency.linearRampToValueAtTime(bright, t + a * 1.6); f.frequency.setTargetAtTime(bright * .45, t + a * 1.6, d * .5);
+  p.setValueAtTime(0, t); p.linearRampToValueAtTime(v, t + a); p.linearRampToValueAtTime(v * .72, t + a + d * .3); p.setValueAtTime(v * .72, t + d * .7); p.linearRampToValueAtTime(0, t + d * 1.15); w.gain.value = .55; f.connect(g).connect(o.out); g.connect(w).connect(o.wet);
+  for (const n of notes) for (const c of [-9, -3, 4, 10]) { const s = o.c.createOscillator(); s.type = 'sawtooth'; s.frequency.setValueAtTime(midi(n) * .985, t); s.frequency.linearRampToValueAtTime(midi(n), t + a); s.detune.value = c; s.connect(f); s.start(t); s.stop(t + d * 1.2); }
+}
+/** 金属の体に当たる「ガキィン」。k で大きさ（小さいほど大きなロボット） */
+const metal = (o, at, v = .15, k = 1, d = .5) => { [1, 1.41, 2.23, 3.17, 4.61, 6.3].forEach((m, i) => wave(o, 238 * k * m, at, d / (1 + i * .35), v / (1 + i * .35), { type: i < 2 ? 'square' : 'sine', a: .001, wet: .45 })); air(o, 5200, 1800, at, .07, v * 1.6, { a: .001, q: .7 }); };
+/** 機械の「ウィーン」 */
+const servo = (o, at, d, v = .07, from = 190, to = 420) => { for (const c of [1, 1.012]) wave(o, from * c, at, d, v, { type: 'sawtooth', to: to * c, a: d * .3 }); };
+/** 硬貨：ずれた高い倍音の「ちゃりん」 */
+const clink = (o, at, v = .12, f = 2350, d = .3) => [1, 1.47, 2.09, 2.76].forEach((k, i) => wave(o, f * k, at, d / (1 + i * .5), v / (1 + i * .6), { a: .001, wet: .2 }));
+/** きらきら：高い鈴が、ばらばらに降る */
+const sparkle = (o, at, n = 6, v = .06, gap = .06, base = 84) => { for (let i = 0; i < n; i++) bell(o, base + [0, 2, 4, 7, 9, 12][o.r() * 6 | 0], at + i * gap + o.r() * gap * .5, v * (.6 + o.r() * .4), .4); };
+
+/* ---- ヒーローごとの音色。登場・こうげき・ガードで使う ---- */
+const HERO = {
+  gianote: { n: 55, hit: o => { [0, .035, .07].forEach(t => clink(o, t, .05, 1150, .08)); servo(o, 0, .28, .05, 150, 520); boom(o, .3, .42, .4, 118); metal(o, .3, .1, .8, .4); } }, // 歯車
+  fuderia: { n: 64, hit: o => { air(o, 700, 5200, 0, .3, .4, { q: 1.6, a: .08 }); boom(o, .3, .34, .32, 135); metal(o, .3, .07, 1.35, .3); } }, // 筆のひとふり
+  pitariku: { n: 60, hit: o => { wave(o, 160, 0, .32, .13, { type: 'triangle', to: 640, a: .06 }); wave(o, 164, 0, .32, .1, { type: 'triangle', to: 655, a: .06 }); boom(o, .3, .42, .42, 112); metal(o, .3, .1, 1, .45); } }, // 磁石が吸いつく
+  chizuma: { n: 62, hit: o => { air(o, 2600, 900, 0, .14, .22, { a: .01 }); air(o, 900, 3600, .13, .17, .26, { a: .03 }); boom(o, .3, .36, .34, 128); metal(o, .3, .08, 1.15, .32); } }, // 右へ左へかける
+  hello: { n: 67, hit: o => { [79, 83, 86].forEach((n, i) => bell(o, n, i * .08, .09, .25)); boom(o, .3, .34, .32, 140); metal(o, .3, .06, 1.6, .3); bell(o, 91, .3, .08, .4); } }, // 音符が飛ぶ
+  kokemaru: { n: 57, hit: o => { [0, .07, .14].forEach((t, i) => wave(o, 330 + i * 90, t, .09, .2, { to: 560 + i * 130, slide: .06 })); air(o, 500, 1500, .22, .12, .16); boom(o, .3, .38, .36, 122); metal(o, .3, .07, .9, .3); } }, // ぽこぽこ、もふっ
+};
+const HERO0 = HERO.gianote;
+/** 連続正解の数 → 上がる高さ（5つの音の並び。上がりきったら、そのまま） */
+const CLIMB = [0, 2, 4, 7, 9, 12, 14, 16];
+
+/* ---- 場面ごとの音 ---- */
+const CUE = {
+  tap: o => { wood(o, 72, 0, .3, .09); },
+  ok: (o, { n = 1 }) => { const k = 72 + CLIMB[Math.min(CLIMB.length, Math.max(1, n)) - 1]; wood(o, k, 0, .3, .28); wood(o, k + 7, .085, .32, .4); bell(o, k + 12, .085, .07 + Math.min(n, 8) * .006, .5); if (n >= 3) sparkle(o, .17, Math.min(7, n), .035, .045, 88); },
+  ng: o => { wood(o, 69, 0, .26, .3); wood(o, 65, .13, .26, .42); wave(o, midi(53), .13, .35, .1, { a: .03 }); }, // 低くにごらせず、「ぽん、ぽん」とやさしく下がる
+  hint: o => { bell(o, 79, 0, .13, .4); bell(o, 86, .11, .15, .65); sparkle(o, .2, 3, .03, .05, 91); },
+  stroke: o => { air(o, 2600, 1700, 0, .06, .2, { q: .8, a: .008 }); wood(o, 81, 0, .11, .07); },
+  done: o => { [[60, 0], [67, .11], [71, .22], [74, .33]].forEach(([n, t]) => { wood(o, n + 12, t, .24, .4); }); boom(o, .44, .3, .7, 98); brass(o, [48, 55, 60, 67, 71], .42, .95, .06, 3000); bell(o, 86, .44, .16, 1.1); bell(o, 83, .44, .1, 1); sparkle(o, .55, 7, .035, .07); },
+  step: o => { [67, 71, 74].forEach((n, i) => wood(o, n + 5, i * .08, .24, .2)); bell(o, 91, .24, .08, .4); },
+  hero: (o, { id }) => { const h = HERO[id] || HERO0; air(o, 300, 2600, 0, .3, .24, { a: .12 }); boom(o, .28, .4, .7, 98); brass(o, [h.n - 12, h.n - 5, h.n], .26, .3, .07, 2000, .04); brass(o, [h.n - 12, h.n, h.n + 7, h.n + 14], .5, .75, .08, 3000); [12, 19, 26].forEach((k, i) => bell(o, h.n + k + 12, .3 + i * .07, .1, .55)); },
+  hit: (o, { id }) => { (HERO[id] || HERO0).hit(o); air(o, 3200, 700, .3, .16, .2, { a: .003, wet: .3 }); },
+  guard: (o, { id }) => { const h = HERO[id] || HERO0; air(o, 500, 1500, 0, .16, .12, { a: .05 }); [0, 7, 12.15].forEach((k, i) => wave(o, midi(h.n + 12 + k), .14, .5 - i * .1, .15 / (1 + i * .4), { type: 'triangle', a: .012, wet: .5 })); boom(o, .14, .2, .3, 120); metal(o, .14, .035, 1.8, .4); }, // 光の盾にぽわんと当たる
+  beat: o => { boom(o, 0, .5, .8, 96); metal(o, 0, .1, .6, .7); servo(o, .1, .5, .05, 400, 70); metal(o, .24, .05, .85, .3); air(o, 2800, 260, .02, .6, .26, { a: .01, wet: .4 }); wave(o, 520, .03, .45, .1, { type: 'triangle', to: 110 }); [67, 72, 76, 79].forEach((n, i) => bell(o, n + 7, .34 + i * .075, .12, .6)); brass(o, [43, 55, 62], .4, .22, .07, 2400, .03); brass(o, [43, 55, 62, 67, 71], .62, .8, .085, 3200, .04); boom(o, .62, .32, .6, 90); sparkle(o, .6, 6, .035); },
+  boss: o => { boom(o, 0, .36, .8, 104); boom(o, .55, .38, .9, 96); brass(o, [50, 57, 62], .02, .5, .15, 2500, .08); brass(o, [48, 55, 60, 63], .57, .95, .16, 2900, .1); metal(o, .55, .13, .62, .9); servo(o, 1, .4, .035, 90, 210); air(o, 160, 520, .1, .9, .22, { a: .4, wet: .5 }); wave(o, 148, 0, 1.2, .16, { type: 'triangle', a: .1, to: 116 }); }, // 重いけれど、大きな音でおどかさない
+  shake: o => { for (let i = 0; i < 7; i++) { wood(o, 55 + (i % 2) * 3, i * .09, .16 + i * .018, .06); clink(o, i * .09 + .02, .02 + i * .005, 1900, .05); } },
+  open: o => { boom(o, 0, .3, .4, 125); brass(o, [57, 64, 69], .1, .55, .045, 2600, .12); wave(o, 210, .02, .22, .07, { type: 'sawtooth', to: 330 }); air(o, 500, 4200, .06, .5, .2, { a: .2, wet: .4 }); pad(o, [57, 64, 69, 73], .1, .6, .07, 3000); },
+  shine: o => { [76, 80, 83, 87, 88].forEach((n, i) => bell(o, n, i * .055, .12, .75)); pad(o, [52, 59, 64, 68], 0, .9, .06, 3200); sparkle(o, .3, 8, .04, .06, 88); },
+  coin: (o, { n = 1 }) => { for (let i = 0; i < Math.min(5, Math.max(1, n)); i++) clink(o, i * .07, .16 / Math.min(5, Math.max(1, n)) ** .5, 2300 + (i * 5 % 4) * 170, .26); },
+  ingot: o => { boom(o, 0, .36, .5, 108); [1, 2.32, 3.9, 5.2].forEach((k, i) => wave(o, 415 * k, .01, .9 / (1 + i * .5), .2 / (1 + i), { a: .002, wet: .4 })); drum(o, .16, .25, 110, .14); wave(o, 466, .17, .6, .12, { a: .002, wet: .4 }); sparkle(o, .3, 5, .04, .07, 88); }, // 重い金属の「ごとん、きーん」
+  gold: o => { for (let i = 0; i < 9; i++) clink(o, i * .055, .035 + i * .006, 1500 * 1.06 ** i, .12); clink(o, .53, .13, 2500, .5); bell(o, 88, .53, .1, .6); },
+  rp: o => { wave(o, 300, 0, .42, .15, { type: 'triangle', to: 900, slide: .4, a: .06 }); [69, 71, 76, 78, 81].forEach((n, i) => wood(o, n, i * .075, .14 + i * .02, .14)); bell(o, 88, .4, .14, .6); },
+  /** ランクアップ。tier 1〜7（シルバー〜王者）。上の段ほど、和音・太鼓・きらきらがふえる */
+  rankup: (o, { tier = 1 }) => {
+    const k = Math.min(6, Math.max(1, tier)), run = [57, 64, 69, 71, 76, 81].slice(0, 3 + (k >> 1)), end = run.length * .1 + .06; air(o, 300, 3800, 0, end, .1 + k * .015, { a: end * .7 }); run.forEach((n, i) => { wood(o, n + 12, i * .1, .2, .3); if (k > 2) bell(o, n + 24, i * .1, .05, .3); });
+    boom(o, end, .32 + k * .03, .6 + k * .06, 100); brass(o, [45, 57, 64, 69, 73], end, k > 3 ? .28 : .8 + k * .1, .07, 2400 + k * 250); [81, 85, 88].forEach((n, i) => bell(o, n, end + i * .03, .11, 1 + k * .08));
+    if (k > 3) { boom(o, end + .3, .28, .4, 112); brass(o, [50, 57, 62, 66, 74], end + .3, .28, .065, 3000, .03); boom(o, end + .6, .46, 1, 90); brass(o, [45, 52, 57, 64, 69, 73, 81], end + .6, 1.1 + k * .08, .07, 3800); pad(o, [57, 69, 76, 85], end + .6, 1.1, .05, 4200); } sparkle(o, end + .15, 3 + k * 2, .04, .08, 86);
+  },
+  /** ブースト。level 1〜4。段が上がるほど、高く長く昇る */
+  boost: (o, { level = 1 }) => { const k = Math.min(4, Math.max(1, level)), L = .34 + k * .08; wave(o, 110, 0, L, .16, { type: 'sawtooth', to: 330 + k * 110, slide: L, a: L * .6 }); wave(o, 111.5, 0, L, .14, { type: 'sawtooth', to: 334 + k * 111, slide: L, a: L * .6 }); air(o, 400, 5200, 0, L, .2, { a: L * .7 }); servo(o, 0, L, .05, 140, 700); boom(o, L, .45, .7, 100); metal(o, L, .05, 1.2, .5); brass(o, [50, 57, 62, 66 + (k > 2 ? 3 : 0)], L, .75, .085, 3200, .03); for (let i = 0; i < k + 1; i++) bell(o, 74 + CLIMB[i + 1], L + i * .06, .11, .6); sparkle(o, L + .15, 2 + k, .035); },
+};
+const NAMES = Object.keys(CUE);
+/** 場面ごとの大きさ。tests/sfx.mjs の測った値から決めた（よく鳴る音は小さく、たまの音は大きく） */
+const LEVEL = { tap: 0.912, ok: 0.288, ng: 0.307, hint: 0.408, stroke: 2.178, done: 0.28, step: 0.459, hero: 0.242, hit: 0.436, guard: 0.461, beat: 0.252, boss: 0.184, shake: 0.651, open: 0.484, shine: 0.473, coin: 0.776, ingot: 0.524, gold: 0.408, rp: 0.541, rankup: 0.283, boost: 0.222 };
+
+/* ---- 出口。全部の音をまとめ、短い響きを足し、重なった時に割れないようにおさえる ---- */
+function mixer(c, dest = c.destination) {
+  const out = c.createGain(), wet = c.createGain(), room = c.createConvolver(), lim = c.createDynamicsCompressor(), len = Math.floor(c.sampleRate * 1.1), ir = c.createBuffer(2, len, c.sampleRate);
+  for (const ch of [0, 1]) { const d = ir.getChannelData(ch), r = seeded(11 + ch); let y = 0; for (let i = 0; i < len; i++) { y += ((r() * 2 - 1) - y) * .45; d[i] = y * (1 - i / len) ** 3.2; } }
+  room.buffer = ir; lim.threshold.value = -8; lim.knee.value = 6; lim.ratio.value = 14; lim.attack.value = .002; lim.release.value = .12; wet.gain.value = .5; out.connect(lim); wet.connect(room).connect(lim); lim.connect(dest); return { out, wet };
+}
+/** 1つの音を、時刻 t から鳴らす（書き出しにも使う） */
+/** 何度も鳴る短い音は、響かせない */
+const DRY = new Set(['tap', 'stroke']);
+function cue(c, m, name, opt = {}, t = c.currentTime) { const g = c.createGain(), w = c.createGain(); g.gain.value = LEVEL[name] ?? 1; w.gain.value = DRY.has(name) ? 0 : g.gain.value; g.connect(m.out); w.connect(m.wet); CUE[name]({ c, out: g, wet: w, t, r: seeded(name.length * 131 + (opt.n || opt.tier || opt.level || 0)) }, opt); }
+
+/* ---- 鳴らす ---- */
+const Ctx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+/** 触った時に、音の機械を起こす。止まっていたら動かす（電話や別のアプリの後も） */
+function unlock() { try { if (!audio.ctx) { audio.ctx = new (Ctx())(); audio.out = mixer(audio.ctx); } if (audio.ctx.state !== 'running' && !globalThis.document?.hidden) audio.ctx.resume()?.catch?.(() => {}); return audio.ctx; } catch { return null; } }
+const lastAt = {};
+function play(name, opt = {}, after = 0) {
+  if (!audio.sfx || !CUE[name]) return; audio.seen?.(name, opt, after); const c = unlock(); if (!c) return;
+  if (c.state !== 'running') { if (globalThis.navigator?.userActivation?.hasBeenActive === false) return; const at = Date.now(); c.resume()?.then?.(() => { if (Date.now() - at < 300) play(name, opt, after); }, () => {}); return; } // 起きるのに時間がかかった音は、おくれて鳴らさない
+  const t = c.currentTime + .005 + after; if (Math.abs((lastAt[name] ?? -9) - t) < .04) return; lastAt[name] = t; // 同じ音が重なって大きくならないように
+  try { cue(c, audio.out, name, opt, t); } catch { /* 音が出せない端末では鳴らさない */ }
+}
+/** 画面を閉じたら止め、もどったら動かす */
+function sleep(on) { if (audio.ctx) (on ? audio.ctx.suspend() : audio.ctx.resume())?.catch?.(() => {}); }
+
+return { audio, NAMES, mixer, cue, unlock, play, sleep };
+})();
+const mjs_ui_bgm_js = (() => {
+// BGM。曲は app/bgm/（tools/bgm.mjs が元の曲から作る）。TRACKS に書いた曲だけが鳴る。書いていない場面は、何も鳴らさず、読みこみもしない。
+//   曲の決まり：全部で5MBまで（tools/build.mjs が止める）。最初の読みこみには入れない。初めて鳴らす時に読み、その時に端末へしまう（sw.js）
+const { audio, unlock } = mjs_ui_sfx_js;
+/** 場面 → { src: 'bgm/home.mp3', from: くり返しの始め（秒）, to: 終わり（秒） }。始めから鳴らし、from〜to をくり返す。数字は tools/bgm.mjs が出す。1つの HTML には曲を入れないので、空にする */
+const TRACKS = globalThis.__DATA__ ? {} : {
+  home: { src: 'bgm/home.mp3', from: 4.5, to: 63.8822 }, think: { src: 'bgm/think.mp3', from: 12.58, to: 81.85 }, battle: { src: 'bgm/battle.mp3', from: 6.48, to: 41.60476 },
+  boss: { src: 'bgm/boss.mp3', from: 15.12, to: 43.89943 }, party: { src: 'bgm/party.mp3', from: 10.82, to: 42.81107 },
+};
+/** 場面ごとの大きさ。think（考える時間）はとても静か */
+const VOL = { home: .4, think: .16, battle: .34, boss: .38, party: .42 };
+/** 0 なし・1 小・2 ふつう */
+const LEVELS = [0, .45, 1];
+const FADE = 1.4;
+const st = { want: null, level: 1, held: false, now: null, turn: 0, got: new Map() };
+const bgmState = () => ({ want: st.want, playing: st.now?.name || null, level: st.level, held: st.held });
+const hasBgm = () => Object.keys(TRACKS).length > 0;
+const target = () => (st.held || !st.level || !TRACKS[st.want] ? null : st.want), gainOf = n => VOL[n] * LEVELS[st.level];
+/** 音量をなめらかに v へ。今の大きさから始めるので、途中で替わっても「ぷつっ」と鳴らない */
+function glide(g, v, sec) { const t = audio.ctx.currentTime, p = g.gain; const x = p.value; p.cancelScheduledValues(t); p.setValueAtTime(x, t); p.linearRampToValueAtTime(v, t + sec); }
+function drop(sec) { const o = st.now; st.now = null; if (!o) return; glide(o.g, 0, sec); o.s.stop(audio.ctx.currentTime + sec + .05); }
+/** 読んでいる途中の約束をしまうので、続けて呼ばれても1回しか取りに行かない */
+function load(name) {
+  let p = st.got.get(name); st.got.delete(name);
+  if (!p) { p = read(TRACKS[name].src); p.catch(() => { if (st.got.get(name) === p) st.got.delete(name); }); }
+  st.got.set(name, p); while (st.got.size > 2) st.got.delete(st.got.keys().next().value); return p; // 広げた曲は大きいので、2曲だけ持つ
+}
+async function read(src) { const r = await fetch(src); if (!r.ok) throw new Error('曲を読めません'); const data = await r.arrayBuffer(); return new Promise((ok, no) => { audio.ctx.decodeAudioData(data, ok, no)?.catch?.(no); }); }
+/** くり返しで鳴る元を作る（試験の書き出しにも使う） */
+function looped(c, buffer, tr = {}) { const s = c.createBufferSource(); s.buffer = buffer; s.loop = true; s.loopStart = tr.from || 0; s.loopEnd = tr.to || buffer.duration; return s; }
+async function sync(sec = FADE) {
+  const name = target(), me = ++st.turn; if (st.now?.name === name) return st.now && glide(st.now.g, gainOf(name), .4);
+  if (!name) return drop(sec); if (!audio.ctx || audio.ctx.state !== 'running') return; // 触る前は待つ。触った時に wake が呼ぶ
+  let b; try { b = await load(name); } catch { if (me === st.turn) drop(sec); return; } if (me !== st.turn) return; // 読んでいる間に場面が替わった
+  drop(sec); const g = audio.ctx.createGain(), s = looped(audio.ctx, b, TRACKS[name]); g.gain.value = 0; s.connect(g).connect(audio.ctx.destination); s.start(); st.now = { name, g, s }; glide(g, gainOf(name), sec);
+}
+/** 場面を替える。曲がない場面は、静かにする */
+function scene(name) { if (st.want === name) return; st.want = name; if (hasBgm()) sync(); }
+function bgmLevel(n) { st.level = LEVELS[n] == null ? 1 : n; if (hasBgm()) { if (st.level) wake(); else sync(.3); } }
+/** 聞き取りの問題の間は止める */
+function hold(on) { if (st.held === !!on) return; st.held = !!on; if (hasBgm()) sync(on ? .15 : FADE); }
+/** 触った時に呼ぶ。止まっていた音の機械が動いたら、今の場面の曲を始める */
+function wake() { const need = audio.sfx || (st.level && hasBgm()); if (!need) return; const c = unlock(); if (!c || !hasBgm()) return; if (c.state === 'running') { if (!st.now) sync(); } else c.resume()?.then?.(() => { if (!st.now) sync(); }, () => {}); }
+
+return { TRACKS, VOL, LEVELS, FADE, bgmState, hasBgm, looped, scene, bgmLevel, hold, wake };
 })();
 const mjs_ui_transport_js = (() => {
 // 同期の相手とのやりとり。受け口は1つの URL で、POST の本文（JSON の文字）だけを使う。合言葉は URL に入れず本文に入れる。
@@ -1353,6 +1588,8 @@ const { poolInfo, poolFor, poolEvent, HOME } = mjs_core_pool_js;
 const { makeContent } = mjs_core_content_js;
 const { dayKey, gradeOf } = mjs_core_dates_js;
 const { soundState, hush } = mjs_ui_sound_js;
+const { audio, play: sfx } = mjs_ui_sfx_js;
+const { scene, bgmLevel, hasBgm, hold } = mjs_ui_bgm_js;
 const { makeTransport } = mjs_ui_transport_js;
 
 const store = openStore();
@@ -1430,9 +1667,17 @@ async function loadKid(kid) {
   const gs = app.index.grades.filter(g => Math.abs(g - app.grade) <= 1);
   const files = (await Promise.all(gs.map(g => getData(`content-g${g}`)))).flat();
   app.content = makeContent(app.index.units.filter(u => Math.abs(u.grade - app.grade) <= 1), files);
-  soundState.on = kid.settings.sound !== false;
+  useAudio(kid);
   return app;
 }
+/* ---- 音（この端末だけの決まり。ほかの端末には送らない） ---- */
+/** 効果音は出す、BGM は小（1）が始め。前の版で効果音を切っていた子は、切ったまま始める */
+const audioSet = kid => { const a = store.state.audio || {}; return { sfx: a.sfx ?? kid?.settings.sound !== false, bgm: a.bgm ?? 1 }; };
+function useAudio(kid = app.kid) { const a = audioSet(kid); soundState.on = audio.sfx = a.sfx; bgmLevel(a.bgm); }
+function setAudio(k, v) { store.state.audio = { ...store.state.audio, [k]: v }; save(); useAudio(); if (k === 'sfx' && v) sfx('ok'); }
+/** 音のボタンのならび。子の小さな画面と、親の「設定」で同じものを使う。曲がまだ無い時は BGM を出さない */
+const audioRows = (kid, soft = L) => { const a = audioSet(kid), row = (t, k, l) => `<div class="row"><span>${t}</span><div class="seg sm">${l.map(([v, x]) => `<button data-au="${k}" data-v="${v}" aria-pressed="${+a[k] === v}">${x}</button>`).join('')}</div></div>`; return `<div class="auset">${row(soft('こうかおん', '効果音'), 'sfx', [[1, soft('だす', '出す')], [0, soft('ださない', '出さない')]])}${hasBgm() ? row('BGM', 'bgm', [[0, soft('なし', 'なし')], [1, soft('ちいさい', '小')], [2, soft('ふつう', 'ふつう')]]) : ''}</div>`; };
+function audioActs(el) { el.addEventListener('click', e => { const b = e.target.closest('[data-au]'); if (!b) return; setAudio(b.dataset.au, b.dataset.au === 'sfx' ? b.dataset.v === '1' : +b.dataset.v); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); }); }
 async function loadStrokes() { return app.strokes ||= (await getData('strokes')).strokes; }
 
 /* ---- 画面 ---- */
@@ -1442,6 +1687,7 @@ async function go(name, args = {}) {
   leave?.(); leave = null; hush(); document.querySelectorAll('.sheet,.modal').forEach(e => e.remove());
   if (pending && !(name === 'play' && args.plan) && name !== 'write') rebuild(); // 新しいレッスンを始める前にも、届いた記録を当てはめる
   if (name === 'home' && !app.kid) name = 'who';
+  hold(false); scene(name === 'play' ? 'think' : app.kid && !/^(who|setup|parent|pin|viewer|osetup)$/.test(name) ? 'home' : null);
   last = [name, args]; const H = document.documentElement.dataset;
   H.view = name; H.level = app.kid && !/^(who|setup|parent|pin|viewer)$/.test(name) ? (low() ? 'low' : 'high') : 'high'; H.color = app.kid?.color || 'sky';
   root.innerHTML = ''; const el = document.createElement('div'); el.className = 'view v-' + name; root.append(el);
@@ -1459,7 +1705,7 @@ function modal(html, buttons) {
   });
 }
 
-return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, hear, emit, settle, emitPool, addKid, wipe, backupText, restore, getData, loadKid, loadStrokes, view, go, $, acts, toast, modal };
+return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, hear, emit, settle, emitPool, addKid, wipe, backupText, restore, getData, loadKid, audioSet, useAudio, setAudio, audioRows, audioActs, loadStrokes, view, go, $, acts, toast, modal };
 })();
 const mjs_ui_art_js = (() => {
 // キャラクターと絵。すべて自作の SVG。
@@ -1588,6 +1834,16 @@ const kanaNorm = s => toHalfKeepBar(s).replace(/\s+/g, ' ').trim();
 function toHalfKeepBar(s) { return String(s).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').replace(/[’‘]/g, "'"); }
 const sameKana = (a, b, strict) => { const x = kanaNorm(a), y = kanaNorm(b); return strict ? x === y : x.toLowerCase() === y.toLowerCase(); };
 
+function numbers(want, r, anyForm) {
+  if (!Array.isArray(r) || r.length !== want.length) return { ok: false };
+  let reduce = false;
+  for (let i = 0; i < want.length; i++) {
+    const a = parseNum(r[i]), b = parseNum(want[i]);
+    if (!eq(a, b)) return { ok: false };
+    if (a.raw && !anyForm && (a.raw.d !== a.d && !(a.raw.d === 1) || (a.raw.w && a.raw.n >= a.raw.d))) reduce = true;
+  }
+  return reduce ? { ok: false, note: 'reduce' } : { ok: true };
+}
 /**
  * response の形: number=文字の配列 / choice・listen=番号 / multi=番号の配列 / order=文字の配列
  *   match=左の順に、えらんだ右の番号 / kana=文字 / kanji-write=[{total,order,reverse,shape}] / free=文字
@@ -1595,15 +1851,8 @@ const sameKana = (a, b, strict) => { const x = kanaNorm(a), y = kanaNorm(b); ret
  */
 function gradeAnswer(q, r) {
   switch (q.type) {
-    case 'number': {
-      const want = asList(q.answer); let reduce = false;
-      if (!Array.isArray(r) || r.length !== want.length) return { ok: false };
-      for (let i = 0; i < want.length; i++) {
-        const a = parseNum(r[i]), b = parseNum(want[i]);
-        if (!eq(a, b)) return { ok: false };
-        if (a.raw && !q.anyForm && (a.raw.d !== a.d && !(a.raw.d === 1) || (a.raw.w && a.raw.n >= a.raw.d))) reduce = true;
-      }
-      return reduce ? { ok: false, note: 'reduce' } : { ok: true };
+    case 'number': { // accept は、場面に合う別の式（3＋4＝7 に対する 4＋3＝7）。1組ずつ比べ、答えを混ぜない
+      const rs = [asList(q.answer), ...(q.accept || [])].map(want => numbers(want, r, q.anyForm)); return rs.find(x => x.ok) || rs.find(x => x.note) || { ok: false };
     }
     case 'choice': case 'listen': return { ok: r === q.answer };
     case 'multi': { const a = [...r].sort().join(), b = [...q.answer].sort().join(); return { ok: a === b }; }
@@ -1661,15 +1910,6 @@ function renderText(src) {
     return /^(\d+と)?\d+\/\d+$/.test(t) ? numHtml(t) : all;
   }).replace(/\*\*(.+?)\*\*/gs, '<b>$1</b>').replace(/__(.+?)__/gs, '<u>$1</u>').replace(/\n/g, '<br>');
 }
-/** ふりがなをよみに置きかえた、読み上げ用の文 */
-function speechText(src) {
-  return String(src ?? '').replace(/\{([^{}]*)\}/g, (all, t) => {
-    if (t === '_') return '、なになに、';
-    if (t.startsWith('en:')) return t.slice(3);
-    const k = t.indexOf('|'); if (k > 0) return t.slice(k + 1) === '?' ? t.slice(0, k) : t.slice(k + 1);
-    const m = /^(?:(\d+)と)?(\d+)\/(\d+)$/.exec(t); return m ? `${m[1] ? m[1] + 'と' : ''}${m[3]}ぶんの${m[2]}` : t;
-  }).replace(/\*\*|__/g, '').replace(/＋/g, 'たす').replace(/[−－]/g, 'ひく').replace(/×/g, 'かける').replace(/÷/g, 'わる').replace(/＝/g, 'は');
-}
 /** しるしを外した元の字（くらべる時・一覧に出す時） */
 function plainText(src) {
   return String(src ?? '').replace(/\{([^{}]*)\}/g, (all, t) => {
@@ -1678,13 +1918,13 @@ function plainText(src) {
   }).replace(/\*\*|__/g, '');
 }
 
-return { esc, fracHtml, numHtml, renderText, speechText, plainText };
+return { esc, fracHtml, numHtml, renderText, plainText };
 })();
 const mjs_ui_writer_js = (() => {
 // 指で書いて、1画ずつ書き順を見るます。
 const { resample, prepare, judgeStroke, driftOf, directionWord } = mjs_core_strokes_js;
 const { L } = mjs_ui_app_js;
-const { play } = mjs_ui_sound_js;
+const { play } = mjs_ui_sfx_js;
 /** 書いた1画を小さくして残す（16点、整数） */
 const ink = p => resample(p, 16).map(q => q.map(v => Math.max(-9, Math.min(118, Math.round(v)))).join(' ')).join(' ');
 const NS = 'http://www.w3.org/2000/svg';
@@ -1775,7 +2015,8 @@ function number(q, el, ctx) {
   const n = asList(q.answer).length, unit = asList(q.unit ?? ''), vals = Array(n).fill(''); let at = 0, lock = false;
   const fr = asList(q.answer).some(a => /\//.test(a)) || q.keys === 'frac', dot = !low() || asList(q.answer).some(a => /\./.test(a));
   const keys = ['1', '2', '3', '⌫', '4', '5', '6', '0', '7', '8', '9', dot ? '.' : ''].concat(fr ? ['/', 'と'] : []);
-  el.innerHTML = `<div class="ansrow">${vals.map((_, i) => `<button type="button" class="ansbox" data-b="${i}" aria-label="${L('こたえ', '答え')}${n > 1 ? i + 1 : ''}"></button><span class="unit">${renderText(unit[i] || '')}</span>`).join('')}</div>
+  const eqn = n > 1 && /[＋+−－×÷＝=]/.test(unit.join('')); // 式。1行に入れる
+  el.innerHTML = `<div class="ansrow${eqn ? ' eqn' : ''}">${vals.map((_, i) => `<button type="button" class="ansbox" data-b="${i}" aria-label="${L('こたえ', '答え')}${n > 1 ? i + 1 : ''}"></button><span class="unit">${renderText(unit[i] || '')}</span>`).join('')}</div>
     <div class="keys${fr ? ' fr' : ''}">${keys.map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? L('けす', '消す') : k === '/' ? '分数の線' : k}">${k === '⌫' ? ICON.del : k === '/' ? '<span class="frac"><span>□</span><span>□</span></span>' : k === 'と' ? '<small>帯分数</small>□と' : k}</button>` : '<span></span>').join('')}</div>`;
   const draw = () => { el.querySelectorAll('.ansbox').forEach((b, i) => { b.innerHTML = vals[i] ? numHtml(vals[i]) : ''; b.classList.toggle('on', !lock && i === at); }); ctx.change(); };
   const press = k => {
@@ -2232,8 +2473,8 @@ const mjs_ui_battle_js = (() => {
 //   人物の絵は app/art/*.webp（画像生成 AI の Higgsfield で作ったものを tools/art-cut.py で切りぬいた）。敵のロボット・背景は手元の FLUX.2 klein で作り、tools/art-icon.py でぬいた。光・わざは、ここの SVG
 const { app, emit, view, go, hear, L, low, $, acts, modal, today } = mjs_ui_app_js;
 const { ICON, coin, top, src, pic } = mjs_ui_art_js;
-const { speak, canSpeak, soundState, play } = mjs_ui_sound_js;
-const { renderText, speechText } = mjs_core_text_js;
+const { play } = mjs_ui_sfx_js;
+const { renderText } = mjs_core_text_js;
 const { heroInfo, heroFor, teamFor, teamReady, peekHero, nextPart, raceTarget, foeFor, PART_COST, STAGE_LV, HELPER, HERO_OF } = mjs_core_hero_js;
 const { CAST, FOE_NAME, sceneFor } = mjs_core_story_js;
 const { subjectsFor } = mjs_core_content_js;
@@ -2333,13 +2574,11 @@ const nextFoe = kid => { const n = nextLesson(kid, app.content); return n && FOE
 function omake(kid) {
   const scene = sceneFor(app.grade, peekHero(kid).goals), foe = nextFoe(kid), n = scene.length + (foe ? 1 : 0); let i = 0;
   const m = document.createElement('div'); m.className = 'modal omake'; document.body.append(m); const from = document.activeElement;
-  const close = () => { globalThis.speechSynthesis?.cancel(); m.remove(); removeEventListener('keydown', key); from?.focus?.(); }, key = e => { if (e.key === 'Escape') close(); }; addEventListener('keydown', key);
+  const close = () => { m.remove(); removeEventListener('keydown', key); from?.focus?.(); }, key = e => { if (e.key === 'Escape') close(); }; addEventListener('keydown', key);
   const show = () => {
     const s = scene[i], who = s ? castName(s[0]) : L('じかい よこく', '次回予告'), text = s ? s[1] : L(`つぎは 「${FOE_NAME[foe]}」が でて きそうだよ！`, `次は「${FOE_NAME[foe]}」が出てきそうだ！`);
-    const talk = () => speak(`${s ? '' : 'じかい よこく。'}${speechText(text)}`, 'ja-JP', .95);
-    m.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="${L('おまけ シーン', 'おまけシーン')}"><p class="kicker">${L('おまけ シーン', 'おまけシーン')}　${i + 1} / ${n}</p><div class="koma${s ? '' : ' yokoku'}">${s ? CAST[s[0]].stages ? heroFig(s[0], heroInfoNow(kid, s[0])) : `<span class="hf">${img(s[0])}</span>` : foeFig(foe)}</div><div class="say" aria-live="polite"><b>${who}</b><p>${renderText(text)}</p></div><div class="btns">${i < n - 1 ? `<button class="btn" data-x>${L('とばす', '飛ばす')}</button>` : ''}${low() && canSpeak() ? `<button class="round read" data-r aria-label="よみあげる">${ICON.sound}</button>` : ''}<button class="btn main" data-n>${i < n - 1 ? L('つぎへ', '次へ') : L('おしまい', 'おしまい')}</button></div></div>`;
-    $(m, '[data-x]')?.addEventListener('click', close); $(m, '[data-r]')?.addEventListener('click', talk); const nx = $(m, '[data-n]'); nx.onclick = () => { if (++i < n) show(); else close(); }; nx.focus({ preventScroll: true });
-    if (low() && soundState.on) talk();
+    m.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="${L('おまけ シーン', 'おまけシーン')}"><p class="kicker">${L('おまけ シーン', 'おまけシーン')}　${i + 1} / ${n}</p><div class="koma${s ? '' : ' yokoku'}">${s ? CAST[s[0]].stages ? heroFig(s[0], heroInfoNow(kid, s[0])) : `<span class="hf">${img(s[0])}</span>` : foeFig(foe)}</div><div class="say" aria-live="polite"><b>${who}</b><p>${renderText(text)}</p></div><div class="btns">${i < n - 1 ? `<button class="btn" data-x>${L('とばす', '飛ばす')}</button>` : ''}<button class="btn main" data-n>${i < n - 1 ? L('つぎへ', '次へ') : L('おしまい', 'おしまい')}</button></div></div>`;
+    $(m, '[data-x]')?.addEventListener('click', close); const nx = $(m, '[data-n]'); nx.onclick = () => { if (++i < n) show(); else close(); }; nx.focus({ preventScroll: true });
   }; show();
 }
 const omakeCard = kid => fx() && peekHero(kid).goals ? `<button class="omk" data-omake><span class="pics">${(id => img(art(id, CAST[id].stages && heroInfo(kid, id).stage)))(sceneFor(app.grade, peekHero(kid).goals)[0][0])}</span><span><b>${L('おまけ シーンを みる', 'おまけシーンを見る')}</b><small>${L('すぐ おわるよ', 'すぐ終わるよ')}</small></span>${ICON.play}</button>` : '';
@@ -2364,10 +2603,10 @@ view('heroes', (el, { show } = {}) => {
   };
   el.innerHTML = `${top(L('ヒーロー', 'ヒーロー'))}<div class="page"><div class="hhead"><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span><p class="small">${L('コインは レッスンを おわると もらえるよ。つよくなると わざが はでに なるよ。もんだいは かわらないよ。', 'かしコインはレッスンを終えるともらえる。強くなるとわざが派手になる（問題は変わらない）。')}</p></div><div class="hgrid">${teamFor(app.grade).map(card).join('')}</div></div>`;
   if (show) el.querySelector(`[data-h="${show}"]`)?.scrollIntoView({ block: 'center' });
-  acts(el, { back: () => go('home'), try: b => { const id = b.dataset.id; $(el, `[data-h="${id}"] .hpic`).innerHTML = battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }); play('ok'); },
+  acts(el, { back: () => go('home'), try: b => { const id = b.dataset.id; $(el, `[data-h="${id}"] .hpic`).innerHTML = battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }); play('hit', { id }, .1); },
     buy: async b => { const id = b.dataset.id, p = nextPart(kid, id); if (!p?.ok) return; const x = CAST[id].parts[p.lv - 1];
       if (!(await modal(`<div class="hpic">${heroFig(id, { ...heroInfoNow(kid, id), part: p.lv })}</div><h2>${L(`${x[0]}に する？`, `「${renderText(x[1])}」に強化する？`)}</h2><p>${coin} ${p.cost}${L('まい つかうよ。のこりは', '枚使います。残りは')} ${kid.coins - p.cost}${L('まい。', '枚。')}</p>`, [{ t: L('やめる', 'やめる'), v: false }, { t: L('する！', '強化する'), v: true, cls: 'main' }]))) return;
-      if (!nextPart(kid, id)?.ok || nextPart(kid, id).lv !== p.lv) return; emit(kid, 'buy', { hero: id, lv: p.lv, cost: p.cost }); play('done'); const y = scrollY; go('heroes', { show: id }).then(() => scrollTo(0, y)); } });
+      if (!nextPart(kid, id)?.ok || nextPart(kid, id).lv !== p.lv) return; emit(kid, 'buy', { hero: id, lv: p.lv, cost: p.cost }); play('coin', { n: 3 }); play('boost', { level: p.lv }, .3); const y = scrollY; go('heroes', { show: id }).then(() => scrollTo(0, y)); } });
 });
 
 return { fx, castName, heroPic, news, heroInfoNow, facePic, heroFig, evoNews, evoScene, foeFig, battle, bossTeam, isTeam, levelNews, kingLine, kingNews, nextFoe, omake, omakeCard, kingCard, racePlan };
@@ -2420,6 +2659,7 @@ return { HIGH_N, highSets, highOpen, partStage, newSteps, highList, highPlan, hi
 })();
 const mjs_ui_gold_js = (() => {
 // かしコインゴールド・ブースト・ハイレベルの画面：ホームの札、レッスンの終わりの知らせ、子のゴールドの画面、親の承認と金額。決まりは core/gold.js・boost.js・high.js
+const { play } = mjs_ui_sfx_js;
 const { book, app, store, save, emit, emitPool, settle, view, go, L, acts, today, modal, toast, $, parentOnly } = mjs_ui_app_js;
 const { ICON, top, pic, coin, mascot } = mjs_ui_art_js;
 const { heroFig, heroInfoNow } = mjs_ui_battle_js;
@@ -2529,8 +2769,8 @@ view('gold', el => {
   let busy = false; const once = f => async b => { if (busy) return; busy = true; try { await f(b); } finally { busy = false; } }, ask = (html, t) => modal(html, [{ t: L('やめる', 'やめる'), v: false }, { t, v: true, cls: 'main' }]), fresh = () => goldInfo(app.kid, today()), again = () => go('gold');
   acts(el, {
     back: () => go('home'),
-    take: once(async () => { if (!await ask(`${goldPic(goldBar(pick.yen))}<h2>${L(`${yen(pick.yen)} もらう？`, `${yen(pick.yen)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。この ふしめの ブーストは あがらないよ。', 'おうちの人に申し込むよ。この節目の分のブーストは上がらない。')}</p>`, L('もらう', 'もらう'))) return; const n = fresh(), q = n.now.parts.find(p => p.id === pick.id); if (q?.st === 'open' && q.yen && q.yen <= n.room) emit(app.kid, 'gold', { act: 'ask', yen: q.yen, items: { [q.id]: q.yen } }); again(); }),
-    keep: once(async () => { if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + 1) })}</div><h2>${L('ブーストする？', 'ブーストする？')}</h2><p>${L(`${yen(pick.yen)}は、つぎの つきに なるまで ためて おくよ。`, `${yen(pick.yen)}は、次の月になるまでためておくよ。`)}</p>`, L('ブーストする！', 'ブーストする'))) return; const q = fresh().now.parts.find(p => p.id === pick.id); if (q?.st === 'open') emit(app.kid, 'gold', { act: 'keep', item: q.id }); again(); }),
+    take: once(async () => { if (!await ask(`${goldPic(goldBar(pick.yen))}<h2>${L(`${yen(pick.yen)} もらう？`, `${yen(pick.yen)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。この ふしめの ブーストは あがらないよ。', 'おうちの人に申し込むよ。この節目の分のブーストは上がらない。')}</p>`, L('もらう', 'もらう'))) return; const n = fresh(), q = n.now.parts.find(p => p.id === pick.id); if (q?.st === 'open' && q.yen && q.yen <= n.room) { emit(app.kid, 'gold', { act: 'ask', yen: q.yen, items: { [q.id]: q.yen } }); play('gold'); } again(); }),
+    keep: once(async () => { if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + 1) })}</div><h2>${L('ブーストする？', 'ブーストする？')}</h2><p>${L(`${yen(pick.yen)}は、つぎの つきに なるまで ためて おくよ。`, `${yen(pick.yen)}は、次の月になるまでためておくよ。`)}</p>`, L('ブーストする！', 'ブーストする'))) return; const q = fresh().now.parts.find(p => p.id === pick.id); if (q?.st === 'open') { emit(app.kid, 'gold', { act: 'keep', item: q.id }); play('boost', { level: Math.min(STEPS, lv + 1) }); } again(); }),
     lump: once(async () => { const n = fresh(); if (!n.pool || !await ask(`${goldPic(goldBar(n.pool))}<h2>${L(`${yen(n.pool)} もらう？`, `${yen(n.pool)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。', 'おうちの人に申し込むよ。')}</p>`, L('もらう', 'もらう'))) return; const m = fresh(); if (m.pool) emit(app.kid, 'gold', { act: 'ask', yen: m.pool, items: m.lump }); again(); }),
     back1: once(async b => { const n = +b.dataset.n, v = back.slice(0, n).reduce((t, p) => t + p.yen, 0); if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + n) })}</div><h2>${L(`${yen(v)}を もどす？`, `${yen(v)}をもどす？`)}</h2><p>${L('おうちの ひとが「いいよ」と いったら、ブーストが あがるよ。', 'おうちの人が承認したら、ブーストが上がるよ。')}</p>`, L('おねがいする', '申し込む'))) return; const l = canBack(fresh()).slice(0, n); if (l.length === n) emit(app.kid, 'gold', { act: 'back', yen: l.reduce((t, p) => t + p.yen, 0), items: Object.fromEntries(l.map(p => [p.id, p.yen])) }); again(); }),
   });
@@ -2683,7 +2923,7 @@ const { L, $ } = mjs_ui_app_js;
 const { coin, pic } = mjs_ui_art_js;
 const { goldNews, goldGot } = mjs_ui_gold_js;
 const { goldBar } = mjs_core_gold_js;
-const { play } = mjs_ui_sound_js;
+const { play } = mjs_ui_sfx_js;
 
 function treasure(kid, r, coins) {
   const g = goldGot(r); if (!g && !coins) return goldNews(kid, r);
@@ -2698,7 +2938,7 @@ function treasure(kid, r, coins) {
 function treasureActs(stage, onOpen) {
   const t = $(stage, '[data-tre]'); if (!t) return;
   const quick = matchMedia('(prefers-reduced-motion:reduce)').matches, later = (f, ms) => setTimeout(() => t.isConnected && f(), quick ? 0 : ms);
-  const open = () => { if (!t.isConnected || t.classList.contains('open')) return; t.classList.add('open'); $(t, '.trehint').textContent = ''; $(t, '[data-open]').disabled = true; play('stroke'); later(() => play('ok'), 700); later(() => { play('done'); onOpen(); }, 1600); };
+  const open = () => { if (!t.isConnected || t.classList.contains('open')) return; t.classList.add('open'); $(t, '.trehint').textContent = ''; $(t, '[data-open]').disabled = true; const rich = t.classList.contains('rich'), n = t.querySelectorAll('.cs i').length; play('shake'); later(() => play('open'), 700); later(() => { play('shine'); if (rich) { play(t.querySelector('.bars') ? 'ingot' : 'coin', { n: 5 }, .12); play('gold', {}, .6); } else play('coin', { n }, .25); onOpen(); }, 1600); };
   $(t, '[data-open]').onclick = open; setTimeout(open, quick ? 0 : 6000);
 }
 
@@ -2708,9 +2948,11 @@ const mjs_ui_play_js = (() => {
 // 学習を進める画面。1回のレッスン（plan.les がある）も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
 const { app, store, save, emit, view, go, L, low, $, acts, modal, loadStrokes, today } = mjs_ui_app_js;
 const { mascot, ICON, coin } = mjs_ui_art_js;
-const { play, speak, hasVoice, canSpeak } = mjs_ui_sound_js;
+const { say, hush } = mjs_ui_sound_js;
+const { play } = mjs_ui_sfx_js;
+const { scene, hold } = mjs_ui_bgm_js;
 const { makeInput } = mjs_ui_inputs_js;
-const { renderText, speechText, plainText } = mjs_core_text_js;
+const { renderText, plainText } = mjs_core_text_js;
 const { gradeAnswer, answerText, maxTries, choiceText } = mjs_core_grade_js;
 const { TEST_PASS, fixing, fixUnits, isFinished } = mjs_core_progress_js;
 const { pickNext } = mjs_core_plan_js;
@@ -2761,7 +3003,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   const start = { coins: kid.coins, n: 0, ok: 0, ups: 0, sec: 0 }, isTest = plan.steps.some(s => s.kind === 'test'), first = plan.steps.find(s => s.unitId), sub = les ? les.s : first && app.content.unit(first.unitId).subject, foe = foeFor(kid, les || { k: isTest ? 'test' : 'free', s: plan.race ? 'sansu' : sub }), lead = heroFor(sub || (plan.race ? 'sansu' : ''), les?.b), show = fx() && !plan.race && plan.steps.some(s => s.kind !== 'lesson'); news.clear(); rankNews.clear();
   /** きりのこさ。正解で攻撃するたびにうすくなり、レッスンの終わりに全部晴れる */
   const mist = () => { const [a, b, c] = tally(), w = plan.steps.reduce((t, s) => t + (s.kind === 'lesson' ? 0 : s.count), 0); return 1 - .75 * Math.min(1, (a + b + c) / Math.max(1, w)); }; let lastQ = null, cleanups = [], shown = 0, gone = false;
-  const clean = () => { cleanups.forEach(f => f()); cleanups = []; };
+  const clean = () => { hush(); cleanups.forEach(f => f()); cleanups = []; };
   const sec = max => Math.min(max, (Date.now() - shown) / 1000);
   el.innerHTML = `<header class="ptop"><button class="round" data-act="quit" aria-label="${L('やめる', 'やめる')}">${ICON.close}</button><div class="pbar" role="progressbar" aria-label="${L('すすみぐあい', '進み具合')}"><i></i></div>${show && !isTest ? `<span class="foe" aria-hidden="true">${foeFig(foe)}</span>` : ''}<span class="purse">${coin}<b></b></span></header><main class="stage"></main>`;
   const stage = $(el, '.stage');
@@ -2769,21 +3011,28 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   const onExit = back || (() => go('home'));
   acts(el, { quit: async () => { if (await modal(`${mascot('think', kid.color)}<h2>${L('ここで やめる？', 'ここでやめる？')}</h2><p>${plan.free ? L('といた ところまで のこるよ。', '解いたところまで残ります。') : L('つづきから また できるよ。', '続きからまたできます。')}</p>`, [{ t: L('つづける', '続ける'), v: false, cls: 'main' }, { t: L('やめる', 'やめる'), v: true }])) onExit(); } });
 
-  const step = () => plan.steps[plan.i];
+  const step = () => plan.steps[plan.i]; let streak = 0; // このレッスンで続けて正解した数（音が少しずつ上がる）
+  /** 始まりの場面の音と曲。まとめテストはボス */
+  const enter = () => { scene(isTest ? 'boss' : 'battle'); if (show || (plan.race && fx())) play(isTest || plan.race ? 'boss' : 'hero', { id: lead }, .15); };
+  /** 終わりの音。たおす音・RP・ランクアップ・進化を、重ならないように順に */
+  const outro = r => {
+    scene('party'); play('done'); if (show && !isTest) play('beat', {}, .25); let t = 1.7; if (evoNews()) { play('boost', { level: 2 }, t); t += 1.3; }
+    if (rankNews.rp.some(x => x.own && x.now > x.was)) { play('rp', {}, t); t += .7; } const up = rankNews.list.filter(x => x.to > x.from).map(x => x.to); if (up.length) play('rankup', { tier: Math.max(...up) }, t);
+  };
   function intro() {
     clean(); bar(); const s = step(); if (!s) return finish();
     if (s.done > 0) return next();
     if (les) return plan.i || s.card ? next() : lessonIntro();
     const c = stepColor(s), u = s.unitId && app.content.unit(s.unitId);
     stage.innerHTML = `<div class="center intro"><span class="badge" style="--c:${c.c};--s:${c.soft}">${c.i}</span>${plan.race ? `<p class="kicker">${L('ホウルガおうの ちょうせん', 'ホウルガ王の挑戦')}</p>` : ''}${u ? `<p class="kicker">${L(SUBJECTS[u.subject].g, SUBJECTS[u.subject].n)}</p>` : ''}<h1>${renderText(stepName(s))}</h1><p>${plan.race ? L('はやく、ただしく とこう。せつめいを よむ じかんは はからないよ。', '速く、正しく解こう。まちがいは10秒足すよ。解説を読む時間は計らない。') : stepIntro(s)}</p>${plan.race && fx() ? `<div class="kingpic">${heroPic('king')}</div>` : show ? opening() : mascot(s.kind === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${s.kind === 'lesson' ? L('せつめいを よむ', '説明を読む') : L('はじめる', '始める')}</button></div>`;
-    $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
+    $(stage, '[data-go]').onclick = next; enter(); scrollTo(0, 0);
   }
   /** 始まりの場面。まとめテストはボス戦 */
   const opening = () => { const team = isTest ? bossTeam(kid, sub) : lead; return `${battle(kid, { hero: team, foe, from: mist(), big: true })}<p class="foename">${isTest ? isTeam(team) ? L('ボスせん！ みんなが あつまった。チームわざが つかえるよ！', 'ボス戦！ 全員集合。チーム技が使えるぞ！') : L(`ボスせん！ ${castName('kokemaru')}も きてくれたよ。`, `ボス戦！ ${castName('kokemaru')}も来てくれた。`) : L(`${FOE_NAME[foe]}が あらわれた！`, `${FOE_NAME[foe]}が現れた！`)}</p>`; };
   function lessonIntro() {
     const c = lessonColor(les), [name, icon] = LESSON[les.k], part = s => ({ review: `${stepName(s)} ${s.count}${L('もん', '問')}`, lesson: L('せつめい', '説明'), unit: `${L('もんだい', '問題')} ${s.count}${L('もん', '問')}`, test: `${s.count}${L('もん', '問')}`, high: `${L('むずかしい もんだい', '難しい問題')} ${s.count}${L('もん', '問')}` }[s.kind] || `${stepName(s)} ${s.count}${L('もん', '問')}`);
     stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L('3もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。', '3問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、3問の中で1回だけ。') : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${les.k === 'high' ? '' : coinNote()}${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
-    $(stage, '[data-go]').onclick = next; scrollTo(0, 0);
+    $(stage, '[data-go]').onclick = next; enter(); scrollTo(0, 0);
   }
   function endStep() {
     const s = step(); if (s.kind === 'unit' || s.kind === 'test') emit(kid, 'step', { sid, unitId: s.unitId });
@@ -2791,7 +3040,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     s.done = s.count; plan.i++; save(); intro();
   }
   function next() {
-    clean(); bar(); const s = step(); if (!s) return finish();
+    clean(); bar(); const s = step(); hold(false); if (!s) return finish(); scene('think');
     if (s.kind === 'lesson') return lesson(s);
     if (s.asked.length >= s.count) return endStep();
     let key = s.keys ? s.keys[s.asked.length] : s.kind === 'test' ? app.content.unit(s.unitId).tests[s.asked.length]?.key : pickNext(kid, app.content.unit(s.unitId), s.asked, lastQ, s.want);
@@ -2814,30 +3063,28 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     const leave = () => { if (gone && spent + sec(60) >= 3) emit(kid, 'lesson', { sid, unitId: s.unitId, sec: Math.round(spent + sec(60)), cards: i + 1, done: false }); };
     const show = () => {
       clean(); cleanups.push(leave); shown = Date.now(); const c = u.lesson[i], last = i === u.lesson.length - 1;
-      stage.innerHTML = `<article class="lesson"><p class="kicker">${renderText(u.title)}　${i + 1} / ${u.lesson.length}</p><h1>${renderText(c.title)}</h1>${c.svg ? `<div class="fig">${c.svg}</div>` : ''}<div class="body">${renderText(c.body)}</div></article><div class="foot"><button class="btn" data-p ${i ? '' : 'disabled'}>${L('まえへ', '前へ')}</button>${readBtn()}<button class="btn main" data-n>${last ? L('わかった！', 'わかった！') : L('つぎへ', '次へ')}</button></div>`;
-      reader(`${speechText(c.title)}。${speechText(c.body)}`);
+      stage.innerHTML = `<article class="lesson"><p class="kicker">${renderText(u.title)}　${i + 1} / ${u.lesson.length}</p><h1>${renderText(c.title)}</h1>${c.svg ? `<div class="fig">${c.svg}</div>` : ''}<div class="body">${renderText(c.body)}</div></article><div class="foot"><button class="btn" data-p ${i ? '' : 'disabled'}>${L('まえへ', '前へ')}</button><button class="btn main" data-n>${last ? L('わかった！', 'わかった！') : L('つぎへ', '次へ')}</button></div>`;
       const count = () => { spent += sec(60); };
       $(stage, '[data-p]').onclick = () => { count(); i--; show(); };
       $(stage, '[data-n]').onclick = () => { count(); if (!last) { i++; s.card = i; save(); return show(); } emit(kid, 'lesson', { sid, unitId: s.unitId, sec: Math.round(spent), cards: u.lesson.length, done: true }); s.card = 0; s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
     }; show();
   }
-  const readBtn = () => low() && canSpeak() ? `<button class="round read" data-read aria-label="よみあげる">${ICON.sound}</button>` : '';
-  const reader = t => { const b = $(stage, '[data-read]'); if (b) b.onclick = () => speak(t, 'ja-JP', .95); };
 
   function ask(q, s) {
-    clean(); shown = Date.now(); app.current = q; const test = s.kind === 'test'; let tries = 0, hints = 0, assisted = false, over = false, input; const wrong = [];
+    clean(); shown = Date.now(); app.current = q; hold(q.type === 'listen'); // 聞き取りの間は、曲を止める
+    const test = s.kind === 'test'; let tries = 0, hints = 0, assisted = false, over = false, input; const wrong = [];
     const trace = v => ({ said: q.type === 'kanji-write' ? '' : said(q, v), pick: ['choice', 'listen', 'multi'].includes(q.type) ? v : undefined, ink: q.type === 'kanji-write' ? v.map(x => x.w) : undefined, wrong, hints, demo: assisted });
     const c = SUBJECTS[q.subject], memo = q.subject === 'sansu' && q.type === 'number', high = s.kind === 'high', max = high ? Math.min(s.redo ? 1 : 2, maxTries(q)) : maxTries(q);
-    stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${['review', 'calc', 'kanji', 'weak'].includes(s.kind) && (les || s.kind === 'review') ? stepName(s) : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span>${readBtn()}</div>
+    stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${['review', 'calc', 'kanji', 'weak'].includes(s.kind) && (les || s.kind === 'review') ? stepName(s) : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span></div>
       ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2>${q.passage.svg ? `<div class="scene" aria-hidden="true">${q.passage.svg}</div>` : ''}<div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
       <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig">${q.svg}</div>` : ''}
-      ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('きく', '聞く')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="small novoice" hidden></p>` : ''}
+      ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('ふつう', 'ふつう')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="novoice" role="status">${L('おとを きくと、こたえを えらべるよ。', '音を聞くと、答えを選べます。')}</p>` : ''}
       <div class="hints" aria-live="polite"></div>${memo ? `<details class="memo"><summary>${ICON.pen}${L('けいさんメモ', '計算メモ')}</summary><canvas></canvas><button type="button" class="btn" data-wipe>${L('ぜんぶ けす', '全部消す')}</button></details>` : ''}</section>
       <section class="ans"><div class="input"></div></section></div>
       <div class="foot">${test || high ? '' : `<button class="btn" data-hint>${q.type === 'kanji-write' ? `${ICON.play}${L('おてほん', 'お手本')}` : `${ICON.bulb}${L('ヒント', 'ヒント')}`}</button>`}${q.type === 'kanji-write' ? '' : `<button class="btn main" data-ok disabled>${q.type === 'free' ? L('だす', '出す') : L('こたえる', '答える')}</button>`}</div>`;
     const okB = $(stage, '[data-ok]'), hintB = $(stage, '[data-hint]'), hintBox = $(stage, '.hints');
     const syncHint = () => { if (hintB && q.type !== 'kanji-write') { hintB.disabled = over || hints >= (q.hints?.length || 0); } };
-    const reveal = h => { const b = x => x?.getBoundingClientRect(), top = (b(document.querySelector('.bar,.playbar,header'))?.bottom || 0) + 8, low = b($(stage, '.foot'))?.top ?? innerHeight, y = b(h).top - top; scrollBy({ top: Math.min(y, Math.max(b(h).bottom, b($(stage, '.ans'))?.bottom || 0) - low + 8), behavior: 'smooth' }); }; // ヒントと答えのらんが、いっしょに見える所まで動かす
+    const reveal = h => { const b = x => x?.getBoundingClientRect(), top = (b(document.querySelector('.bar,.playbar,header'))?.bottom || 0) + 8, an = $(stage, '.ans'), dock = an && getComputedStyle(an).position === 'sticky' && getComputedStyle(an).bottom !== 'auto', low = (dock ? b(an) : b($(stage, '.foot')))?.top ?? innerHeight, y = b(h).top - top; scrollBy({ top: Math.min(y, Math.max(b(h).bottom, dock ? 0 : b(an)?.bottom || 0) - low + 8), behavior: 'smooth' }); }; // ヒントと答えのらんが、いっしょに見える所まで動かす
     const addHint = () => { if (hints < (q.hints?.length || 0)) { hintBox.insertAdjacentHTML('beforeend', `<div class="hint">${ICON.bulb}<p>${renderText(q.hints[hints++])}</p></div>`); reveal(hintBox.lastElementChild); } syncHint(); };
     const submit = () => {
       if (over || !input) return;
@@ -2847,27 +3094,34 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
       if (g.note === 'reduce') { hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！', 'おしい！ 大きさは合っているよ。もっと簡単な分数にできるかな？')}</p></div>`); hintBox.lastElementChild.scrollIntoView({ block: 'nearest' }); return; }
       if (test) { over = true; return finishTestQ(g.ok ? 'ok' : 'ng', v); }
       if (g.ok) { over = true; input.show(true); return finishQ(tries === 0 && hints === 0 && !assisted ? 'ok' : 'hint', v); }
-      tries++;
+      tries++; streak = 0;
       if (tries < max) { if (high) s.redo = 1; wrong.push(said(q, v)); play('ng'); stage.querySelector('.input').animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 90, iterations: 3 }); if (high) hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！ こたえなおしは この 1かいだけ。よく みて みよう。', 'おしい。答え直しはこの1回だけ。よく見直してみよう。')}</p></div>`); else if (hints < (q.hints?.length || 0)) addHint(); else hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！ もういちど かんがえてみよう。', 'おしい。もう一度考えてみよう。')}</p></div>`); input.reset(); return; }
       over = true; input.show(false); finishQ('ng', v);
     };
     input = null;
     const mk = makeInput(q, $(stage, '.input'), { change: () => { if (okB && input) okB.disabled = over || !input.ready(); }, submit, cleanup: f => cleanups.push(f), assisted: v => { assisted ||= v; } }); input = mk;
     if (okB) { okB.onclick = submit; okB.disabled = !input.ready(); }
-    if (hintB) hintB.onclick = q.type === 'kanji-write' ? () => input.demo() : addHint; syncHint();
-    reader(speechText(q.prompt));
+    if (hintB) hintB.onclick = q.type === 'kanji-write' ? () => { play('hint'); input.demo(); } : () => { play('hint'); addHint(); }; syncHint();
     if (q.type === 'listen') {
-      const lang = q.lang || 'en-US', note = $(stage, '.novoice'); let used = false;
-      const talk = r => { const ok = speak(q.speech, lang, r); if (!ok || hasVoice(lang) === false) { if (!used) { used = assisted = true; note.hidden = false; note.textContent = `${L('こえが でないので もじで だします：', '声が出ない端末なので文字で出します：')}${q.speech}`; } } };
-      $(stage, '[data-say1]').onclick = () => talk(.9); $(stage, '[data-say2]').onclick = () => talk(.6); setTimeout(() => { if (!gone && !over && lastQ === q && canSpeak()) speak(q.speech, lang, .9); }, 350);
+      // 音が鳴り始めるまで、答えは押せない。声の出ない端末では、点に数えずに次へ進む
+      const box = $(stage, '.input'), note = $(stage, '.novoice'), btns = stage.querySelectorAll('[data-say1],[data-say2]'), lang = q.lang || 'en-US'; box.inert = true;
+      const talk = async (b, auto) => {
+        btns.forEach(x => x.classList.toggle('playing', x === b)); const r = await say(q.speech, { lang, auto, rate: b.matches('[data-say2]') ? .6 : .9, started: () => { box.inert = false; note.hidden = true; } });
+        if (gone || lastQ !== q || r === 'stop') return; b.classList.remove('playing'); if (r === 'none' && !over) noVoice();
+      };
+      const noVoice = () => {
+        over = true; hush(); box.inert = true; btns.forEach(x => { x.disabled = true; }); note.className = 'novoice bad'; note.hidden = false; note.textContent = L('この たんまつでは おとが でません。この もんだいは とばすね。', 'この端末では音が出ません。この問題は飛ばします（点には入りません）。');
+        const f = $(stage, '.foot'); f.innerHTML = `<button class="btn main" data-skip>${L('つぎへ', '次へ')}</button>`; f.firstChild.onclick = () => { s.asked.push(q.key); s.res.push('skip'); (s.said ||= []).push(''); s.done = s.asked.length; save(); next(); };
+      };
+      btns.forEach(b => { b.onclick = () => talk(b); }); const tm = setTimeout(() => talk(btns[0], true), 350); cleanups.push(() => clearTimeout(tm));
     }
     if (memo) memoPad($(stage, '.memo'));
     scrollTo(0, 0);
 
-    function finishTestQ(result, v) { done(q, s, result, trace(v)); play('stroke'); next(); }
+    function finishTestQ(result, v) { done(q, s, result, trace(v)); play('tap'); next(); } // テストの間は、合っているかを音でも教えない
     function finishQ(result, v, isFree = false) {
       if (isFree && test) { done(q, s, 'ok', { ...trace(v), free: true }); return next(); }
-      const before = mist(), out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng'; $(stage, '.foot').remove(); play(good ? 'ok' : 'ng');
+      const before = mist(), out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng', id = heroFor(q.subject, s.kind); $(stage, '.foot').remove(); streak = result === 'ok' ? streak + 1 : 0; if (good) play('ok', { n: Math.max(1, streak) }); else play('ng'); if (show) play(good ? 'hit' : 'guard', { id }, good ? .1 : .3);
       const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
       const ans = isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
       const sh = document.createElement('div'); sh.className = `sheet ${isFree || result === 'ok' ? 'ok' : result}`; sh.setAttribute('role', 'status');
@@ -2881,15 +3135,15 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     return was.map(x => { const left = fixing(kid, x.unit), end = isFinished(kid, x.unit); return end || (left && left.length < x.left.length) ? `<p class="lead">${renderText(x.unit.title)}：${end ? L('なおせたね！ クリア！', '全部直して、クリア！') : fixText(left)}</p>` : ''; }).join('');
   }
   function testResult(s, score, total) {
-    clean(); const pass = score >= total * TEST_PASS; play(pass ? 'done' : 'ok');
+    clean(); const pass = score >= total * TEST_PASS; play(pass ? 'done' : 'ok'); if (show) play(pass ? 'beat' : 'hit', { id: lead }, .25); scene(pass ? 'party' : 'boss');
     stage.innerHTML = `<div class="center">${show ? battle(kid, { hero: bossTeam(kid, sub), foe, act: pass ? 'clear' : 'hit', from: 1, to: 1 - .7 * score / Math.max(1, total), big: true }) : mascot(pass ? 'cheer' : 'smile', kid.color)}${show ? `<p class="foename">${pass ? L('モヤンの きりが はれた！', 'モヤンのきりが晴れた！') : score ? L('きりが うすく なったよ。また いっしょに たたかおう。', 'きりがうすくなった。また、いっしょに戦おう。') : L('また いっしょに たたかおう。', 'また、いっしょに戦おう。')}</p>` : ''}<p class="kicker">${L('まとめテスト', 'まとめテスト')}</p><div class="score"><b>${score}</b> / ${total}</div><p>${pass ? L('ごうかく！ この たんげんは クリア！', '合格！ この単元はクリア！') : fixing(kid, app.content.unit(s.unitId)) ? `${fixText(fixing(kid, app.content.unit(s.unitId)))}<br>${L('あしたから すこしずつ でるよ。', '明日から少しずつ出るよ。もう一度テストを受けてもいいよ。')}` : L('まちがえた もんだいは あした また でるよ。', 'まちがえた問題は明日また出ます。直してからもう一度受けよう。')}</p></div>
-      <h2>${L('こたえあわせ', '答え合わせ')}</h2><ol class="review">${s.asked.map((k, i) => { const q = app.content.question(k); if (!q) return ''; const r = s.res[i]; return `<li class="${r}"><span class="rm">${r === 'ok' ? '○' : r === 'free' ? '—' : '×'}</span><div><p>${renderText(q.prompt)}</p>${r === 'ng' && s.said?.[i] ? `<p class="small">${L('きみの こたえ', '自分の答え')}：${renderText(s.said?.[i] || '')}</p>` : ''}<p><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>${r === 'ng' ? `<p class="ex">${renderText(q.explain || '')}</p>` : ''}</div></li>`; }).join('')}</ol><div class="foot"><button class="btn main big" data-n>${L('つぎへ', '次へ')}</button></div>`;
+      <h2>${L('こたえあわせ', '答え合わせ')}</h2><ol class="review">${s.asked.map((k, i) => { const q = app.content.question(k); if (!q) return ''; const r = s.res[i]; return `<li class="${r}"><span class="rm">${r === 'ok' ? '○' : r === 'free' || r === 'skip' ? '—' : '×'}</span><div><p>${renderText(q.prompt)}</p>${r === 'ng' && s.said?.[i] ? `<p class="small">${L('きみの こたえ', '自分の答え')}：${renderText(s.said?.[i] || '')}</p>` : ''}<p><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>${r === 'ng' ? `<p class="ex">${renderText(q.explain || '')}</p>` : ''}</div></li>`; }).join('')}</ol><div class="foot"><button class="btn main big" data-n>${L('つぎへ', '次へ')}</button></div>`;
     $(stage, '[data-n]').onclick = () => { s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
   }
   /** 終わりの絵。進化した時は、進化の場面 */
   const ending = () => evoNews() ? evoScene(evoNews()) : battle(kid, { hero: lead, foe, act: isTest ? 'ready' : 'clear', from: isTest ? .4 : mist(), big: true });
   async function finish() {
-    clean(); bar(); const r = end(true), { goal, race } = r; play('done'); if (r.high?.y && store.state.link) { stage.innerHTML = `<div class="center finish"><p class="lead">${L('ゴールドを かくにんして いるよ…', 'ゴールドを確認しているよ…')}</p></div>`; await highDone(kid, r); if (gone || !stage.isConnected) return; } else await highDone(kid, r);
+    clean(); bar(); const r = end(true), { goal, race } = r; outro(r); if (r.high?.y && store.state.link) { stage.innerHTML = `<div class="center finish"><p class="lead">${L('ゴールドを かくにんして いるよ…', 'ゴールドを確認しているよ…')}</p></div>`; await highDone(kid, r); if (gone || !stage.isConnected) return; } else await highDone(kid, r);
     if (les) { r.steps = goldCheck(kid); save(); return lessonFinish(goal, r); }
     if (plan.race) return raceFinish(race);
     stage.innerHTML = `<div class="center finish">${confetti()}${show ? ending() + levelNews(kid, lead) : mascot('cheer', kid.color)}<h1>おつかれさま！</h1>${rankNewsHtml()}
@@ -2912,7 +3166,10 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
       </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${g.reached ? L('もう1かい', 'もう1回') : L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
     $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); $(stage, '[data-choose]')?.addEventListener('click', () => go('gold')); $(stage, '[data-omake]')?.addEventListener('click', () => omake(kid)); treasureActs(stage, bar); scrollTo(0, 0);
   }
-  el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) speak(b.dataset.say, b.closest('[lang^=ja]') ? 'ja-JP' : 'en-US', .85); });
+  el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (!b) return;
+    el.querySelectorAll('.playing').forEach(x => x.classList.remove('playing')); b.classList.add('playing');
+    say(b.dataset.say, { lang: b.closest('[lang^=ja]') ? 'ja-JP' : 'en-US', rate: .85 }).then(r => { if (r !== 'stop') b.classList.remove('playing'); if (r === 'none' && !b.nextElementSibling?.matches('.novoice')) b.insertAdjacentHTML('afterend', `<small class="novoice">${L('（おとが でません）', '（この端末では音が出ません）')}</small>`); });
+  });
   intro();
   return () => { gone = true; clean(); end(false); };
 });
@@ -2936,7 +3193,7 @@ return { freePlan, LESSON, bonusName, lessonColor, lessonTitle, fixText, halfway
 })();
 const mjs_ui_home_js = (() => {
 // 子どもの選択、ホーム、教科と単元、漢字の練習。
-const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadStrokes, today, toast } = mjs_ui_app_js;
+const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadStrokes, today, toast, modal, audioRows, audioActs } = mjs_ui_app_js;
 const { mascot, ICON, coin, COLORS, top } = mjs_ui_art_js;
 const { fx, battle, kingCard, omake, omakeCard, racePlan, facePic } = mjs_ui_battle_js;
 const { foeFor, heroFor, heroInfo, teamFor } = mjs_core_hero_js;
@@ -2964,7 +3221,7 @@ view('home', el => {
   const mon = (parseDay(today()).getDay() + 6) % 7, week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - mon));
   const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !seen.has(e.id));
   const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: activeUnit(kid, app.content, s, today()) }));
-  el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span></header>
+  el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><button class="round snd" data-act="audio" aria-label="${L('おと', '音の設定')}">${ICON.sound}</button><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span></header>
   <div class="page homegrid"><section class="today${g.reached ? ' reached' : ''}"><div class="thead"><div><h1>${g.reached ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : off ? L('きょうは おやすみの ひ', '今日はお休みの日') : L('きょうの がくしゅう', '今日の学習')}</h1><p>${!plan ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : g.reached ? L('おしまいで いいよ。もっと やっても いいよ。', '終わりにしてOK。もっとやってもいいよ。') : off ? L('やりたい ときだけで いいよ。やった ぶんは すすむよ。', 'やりたい時だけでいいよ。やった分は進むよ。') : L(`もくひょうまで あと ${g.left}かい`, `目標まであと${g.left}回`)}</p></div>${fx() && plan ? '' : mascot(g.reached ? 'cheer' : 'smile', kid.color)}</div>
     ${fx() && plan ? `${battle(kid, { hero: heroFor(plan.les.s, plan.les.b), foe: foeFor(kid, plan.les) })}<p class="foename">${L(`あいては ${FOE_NAME[foeFor(kid, plan.les)]}`, `相手は ${FOE_NAME[foeFor(kid, plan.les)]}`)}</p>` : ''}
     ${plan ? `${off ? '' : goalDots(g)}<div class="nextl" style="--c:${lessonColor(plan.les).c};--s:${lessonColor(plan.les).soft}"><span class="node">${LESSON[plan.les.k][1]}</span><span class="tl"><small>${plan.les.s ? `${L(SUBJECTS[plan.les.s].g, SUBJECTS[plan.les.s].n)}　` : ''}${LESSON[plan.les.k][0]}</small><b>${lessonTitle(plan.les)}</b><small class="mn">${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}</small></span></div>
@@ -2976,7 +3233,7 @@ view('home', el => {
     <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div>${fx() ? kingCard(kid) : ''}</section></div>`;
   el.querySelector('[data-omake]')?.addEventListener('click', () => omake(kid));
   if (!rankIntro(kid) && !lightIntro(kid)) boostEnd(kid);
-  acts(el, { heroes: () => go('heroes'), high: () => go('play', { high: true }), rank: () => go('rank'), gold: () => go('gold'), race: () => { const p = racePlan(kid); if (p) go('play', { plan: p }); }, who: () => go('who'), start: () => go('play', half ? { plan: half } : {}), map: () => go('map'), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters') });
+  acts(el, { audio: () => { modal(`<h2>${L('おと', '音')}</h2>${audioRows(kid)}`, [{ t: L('とじる', '閉じる'), cls: 'main' }]); audioActs(document.querySelector('.modal')); }, heroes: () => go('heroes'), high: () => go('play', { high: true }), rank: () => go('rank'), gold: () => go('gold'), race: () => { const p = racePlan(kid); if (p) go('play', { plan: p }); }, who: () => go('who'), start: () => go('play', half ? { plan: half } : {}), map: () => go('map'), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters') });
 });
 view('letters', el => {
   const kid = app.kid, marks = book.log.events(kid.id).filter(e => e.type === 'mark'), list = marks.slice(-20).reverse().map(m => ({ m, a: book.log.get(m.ref) })).filter(x => x.a);
@@ -3016,6 +3273,7 @@ return {  };
 })();
 const mjs_ui_map_js = (() => {
 // 今月のマップ：今月の単元のレッスンをならべて見せる。丸を押すと、そのレッスンを始める。
+const { play } = mjs_ui_sfx_js;
 const { app, view, go, L, acts, today } = mjs_ui_app_js;
 const { mascot, ICON, top } = mjs_ui_art_js;
 const { SUBJECTS } = mjs_core_content_js;
@@ -3030,8 +3288,10 @@ const ST = { done: ['おわった', '終わった'], open: ['できる', 'でき
 const fixLine = (kid, unit) => { const l = fixing(kid, unit); return l?.length ? `<p class="fixl">${ICON.redo}${fixText(l)}</p>` : ''; };
 /** 月の分に入る「ふくしゅう」。回数が多いので、小さい丸で出す */
 const revCard = r => `<section class="card msub mrev" style="--c:#c2410c;--s:#ffe9d9"><h2><span class="sic">${ICON.redo}</span>${L('ふくしゅう', '復習')}<small>${r.left ? L(`あと ${r.left}かい`, `あと${r.left}回`) : L('できた！', '完了！')}</small></h2><p class="small">${L('まちがえた もんだい、まえの たんげん、けいさん、かんじが でるよ。', 'まちがえた問題、前の単元、計算、漢字が出るよ。')}</p><ol class="rdots" role="img" aria-label="${r.n} / ${r.total}">${Array.from({ length: r.total }, (_, i) => `<li class="${i < r.n ? 'on' : ''}"></li>`).join('')}</ol>${r.left ? `<button class="btn wide" data-act="rev">${ICON.redo}${L('ふくしゅうを やる', '復習をやる')}</button>` : ''}</section>`;
+/** 前に開いた時より進んでいたら、「進んだ」音を鳴らす（この画面を開いている間だけ覚える） */
+const was = {};
 view('map', el => {
-  const kid = app.kid; goldCheck(kid); const thin = isNew(today()), m = monthMap(kid, app.content, today());
+  const kid = app.kid; goldCheck(kid); const thin = isNew(today()), m = monthMap(kid, app.content, today()), key = `${kid.id}.${m.month}`; if (m.n > (was[key] ?? m.n)) play('step', {}, .2); was[key] = m.n;
   const node = (x, u) => { const [name, icon] = LESSON[x.k], label = `${name}　${L(...ST[x.st])}`; return x.st === 'open' ? `<li><button class="mn k-${x.k}" data-act="go" data-u="${u.unitId}" data-k="${x.k}" aria-label="${label}">${icon}</button></li>` : `<li><span class="mn ${x.st}" role="img" aria-label="${label}">${x.st === 'done' ? ICON.check : icon}</span></li>`; };
   el.innerHTML = `${top(`${m.month}${L('がつの マップ', '月のマップ')}`)}<div class="page maps"><section class="maphead"><div><h2>${m.left ? L(`こんげつは あと ${m.left}かい`, `今月はあと${m.left}回`) : L('こんげつの ぶん、ぜんぶ おわり！', '今月の分、全部終わり！')}</h2><span class="track" role="progressbar" aria-valuenow="${m.n}" aria-valuemax="${m.total}" aria-label="${L('こんげつの すすみぐあい', '今月の進み具合')}"><i style="width:${m.total ? m.n / m.total * 100 : 100}%"></i></span><p class="small">${m.left ? L(`${m.total}かいの うち ${m.n}かい おわったよ。`, `${m.total}回のうち${m.n}回終わった。`) : L('ここからは ボーナス。にがてな もんだいや けいさんが でるよ。', 'ここからはボーナス。苦手の復習や計算、漢字が出るよ。')}</p></div>${mascot(m.left ? 'smile' : 'cheer', kid.color)}</section>
     ${highCard(kid)}${m.left || m.rest?.length || m.restRev ? '' : `<button class="btn ${thin ? '' : 'main '}big wide" data-act="bonus">${ICON.gift}${L('ボーナスを やる', 'ボーナスをやる')}</button>`}
@@ -3083,7 +3343,7 @@ return { report, dayStatus };
 })();
 const mjs_ui_parent_js = (() => {
 // おうちの人の画面。見せるものは全部、記録帳（log）から作る。だから、どの端末・どちらの親でも同じものが出る。
-const { book, app, store, save, emit, addKid, connect, wipe, backupText, restore, parentOnly, view, go, $, acts, modal, toast, loadKid, today } = mjs_ui_app_js;
+const { book, app, store, save, emit, addKid, connect, wipe, backupText, restore, parentOnly, view, go, $, acts, modal, toast, loadKid, today, audioRows, audioActs } = mjs_ui_app_js;
 const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
 const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { renderText, esc, plainText } = mjs_core_text_js;
@@ -3240,9 +3500,9 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   } else if (tab === 'set') {
     const c = kid.settings; pane.innerHTML = `<div class="cols"><div class="card"><h2>学校の進み具合（今ここ）</h2><p class="small">ふだんは月に合わせて自動で選びます。学校とずれている時だけ、今習っている単元を選んでください。その後のずれも自動で続きます。</p>${subjectsFor(g).map(x => `<label class="row">${SUBJECTS[x].n}<select data-now="${x}"><option value="">自動（月に合わせる）</option>${app.content.units.filter(u => u.subject === x).map(u => `<option value="${u.unitId}" ${c.now[x]?.unitId === u.unitId ? 'selected' : ''}>${u.grade !== g ? `小${u.grade} ` : ''}${esc(plainText(u.title))}${u.ready ? '' : '（準備中）'}</option>`).join('')}</select></label>`).join('')}</div>
       <div class="card"><h2>先取り</h2>${subjectsFor(g).map(x => `<div class="row"><span>${SUBJECTS[x].n}</span><div class="seg sm">${[[0, '学校と同じ'], [1, '1か月'], [4, '1学期']].map(([n, t]) => `<button data-act="ahead" data-s="${x}" data-n="${n}" aria-pressed="${(c.ahead[x] || 0) === n}">${t}</button>`).join('')}</div></div>`).join('')}</div>
-      <div class="card"><h2>かしコイン ${coin} ${kid.coins}枚</h2><p class="small">レッスンを1回終えると1〜5枚。1回で正解した分と、まちがえた後に直せた分で決まります。${kid.hero?.spent ? `これまでにヒーローの強化で${kid.hero.spent}枚使いました。` : ''}1日の上限：</p><div class="seg sm">${[10, 20, 30].map(n => `<button data-act="cap" data-n="${n}" aria-pressed="${c.coinCap === n}">${n}枚</button>`).join('')}</div><p class="small">使い道は、ヒーローの見た目とわざの強化です。強くなっても問題は変わりません。</p><h2>ヒーローのたたかい</h2><p class="small">正解した時の1秒以内の演出、おまけシーン、ホウルガ王の挑戦をまとめて出すか選べます。</p><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="bat" data-v="${v}" aria-pressed="${(c.battle !== false) === v}">${t}</button>`).join('')}</div><h2>音</h2><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="snd" data-v="${v}" aria-pressed="${(c.sound !== false) === v}">効果音を${t}</button>`).join('')}</div></div>
-      <div class="card"><h2>名前と学年</h2>${kidForm({ name: kid.name, grade: g, color: kid.color }, 0)}<div class="btns"><button class="btn main" data-act="ren">変える</button><button class="btn danger" data-act="del">この子を外す</button></div></div></div><p class="small">ここで変えたことは、つないである全部の端末に届きます。</p>`;
-    pane.querySelectorAll('[data-now]').forEach(x => { x.onchange = () => { emit(kid, 'set', { k: 'now.' + x.dataset.now, v: nowSetting(kid, app.content.units.find(u => u.unitId === x.value), T), who: s.viewer }); toast('変えました'); }; });
+      <div class="card"><h2>かしコイン ${coin} ${kid.coins}枚</h2><p class="small">レッスンを1回終えると1〜5枚。1回で正解した分と、まちがえた後に直せた分で決まります。${kid.hero?.spent ? `これまでにヒーローの強化で${kid.hero.spent}枚使いました。` : ''}1日の上限：</p><div class="seg sm">${[10, 20, 30].map(n => `<button data-act="cap" data-n="${n}" aria-pressed="${c.coinCap === n}">${n}枚</button>`).join('')}</div><p class="small">使い道は、ヒーローの見た目とわざの強化です。強くなっても問題は変わりません。</p><h2>ヒーローのたたかい</h2><p class="small">正解した時の1秒以内の演出、おまけシーン、ホウルガ王の挑戦をまとめて出すか選べます。</p><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="bat" data-v="${v}" aria-pressed="${(c.battle !== false) === v}">${t}</button>`).join('')}</div></div><div class="card"><h2>音（この端末だけ）</h2>${audioRows(kid, (a, b) => b)}<p class="small">子どもの端末の音は、その端末で変えます（子どものホームの上の、音のボタンでも変えられます）。</p></div>
+      <div class="card"><h2>名前と学年</h2>${kidForm({ name: kid.name, grade: g, color: kid.color }, 0)}<div class="btns"><button class="btn main" data-act="ren">変える</button><button class="btn danger" data-act="del">この子を外す</button></div></div></div><p class="small">ここで変えたことは、音のほかは、つないである全部の端末に届きます。</p>`;
+    audioActs(pane); pane.querySelectorAll('[data-now]').forEach(x => { x.onchange = () => { emit(kid, 'set', { k: 'now.' + x.dataset.now, v: nowSetting(kid, app.content.units.find(u => u.unitId === x.value), T), who: s.viewer }); toast('変えました'); }; });
   } else {
     pane.innerHTML = `<div class="cols"><div class="card"><h2>ほかの端末とつなぐ</h2><p class="syncline">${syncLine()}</p>${linkForm()}<div class="btns"><button class="btn main" data-act="link">${s.link ? 'つなぎ直す' : 'つなぐ'}</button>${s.link ? '<button class="btn" data-act="sync">今すぐそろえる</button><button class="btn" data-act="cut">つなぐのをやめる</button>' : ''}</div><p class="small">つなぐと、名前・問題と答え・評価が受け口に送られます。</p></div><div class="card"><h2>記録の控え</h2><p>${book.volatile ? '<b>この開き方では記録が残りません。</b>' : `この端末に ${book.log.size}件の記録があります。`}月に1回くらい、控えを書き出しておくと安心です。</p><p class="small">前に書き出した日：${s.exportedAt || 'まだ'}</p><div class="btns"><button class="btn main" data-act="exp">控えを書き出す</button><button class="btn" data-act="imp">控えを読み込む</button></div></div><div class="card"><h2>ホーム画面に追加（iPhone・iPad）</h2><p>Safari の共有ボタン →「ホーム画面に追加」。通信がなくても使えます。追加しないで長く開かないと、Safari が記録を消すことがあります。</p><p><b>親のスマホ</b>では <a href="oya.html">おうちの人だけの入口</a> を開いてから追加してください。</p></div>
       <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・プログラムと、敵や図の絵は、このアプリのために作ったものです。ヒーロー、ホウルガ王、ドクター・モヤンの絵は、画像生成 AI（Higgsfield）で作り、背景をぬいて一部を直したものです。敵のロボット、背景、ランクの印、コイン、宝箱、アプリのアイコンは、画像生成 AI（FLUX.2 klein）で作りました。読み上げは端末の声を使います。</p></div></div>`;
@@ -3252,7 +3512,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     mark: b => { const f = b.closest('[data-ref]'), a = book.log.get(f.dataset.ref), y = scrollY; emit(kid, 'mark', { ref: a.id, key: a.key, who: s.viewer, mark: b.dataset.m, text: $(f, '.cm').value.trim() }); again().then(() => scrollTo(0, y)); toast('評価を残しました'); },
     exam: () => { const v = Number($(pane, '.ex-v').value.normalize('NFKC').trim() || NaN), d = $(pane, '.ex-d').value || T, x = $(pane, '.ex-s').value; if (!(v >= 20 && v <= 85)) return toast('偏差値は20〜85で入れてください'); if (d > T) return toast('受けた日が先の日付です'); const r = emit(kid, 'exam', { s: x, v, d, name: $(pane, '.ex-n').value.trim() || undefined, who: s.viewer }); again(); toast(r.void ? 'まだランクが決まっていません' : '入れました。次の学習の終わりにランクへ出ます'); },
     exoff: b => { emit(kid, 'exam', { s: b.dataset.s, v: null, d: T, who: s.viewer }); again(); toast('合わせるのをやめました'); },
-    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, cap: b => { emit(kid, 'set', { k: 'coinCap', v: +b.dataset.n, who: s.viewer }); again(); }, bat: b => { emit(kid, 'set', { k: 'battle', v: b.dataset.v === 'true', who: s.viewer }); again(); }, snd: b => { emit(kid, 'set', { k: 'sound', v: b.dataset.v === 'true', who: s.viewer }); again(); },
+    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, cap: b => { emit(kid, 'set', { k: 'coinCap', v: +b.dataset.n, who: s.viewer }); again(); }, bat: b => { emit(kid, 'set', { k: 'battle', v: b.dataset.v === 'true', who: s.viewer }); again(); },
     ren: () => { const f = readForm($(pane, '.kidform')); if (!f.name) return toast('名前を入れてください'); emit(kid, 'kid', { name: f.name, color: f.color, entry: f.grade === g ? kid.entry : entryForGrade(f.grade, T) }); toast('変えました'); again(); },
     del: async () => { if (await modal(`<h2>「${esc(kid.name)}」を外しますか？</h2><p>つないである全部の端末で、一覧から消えます。元に戻せません。記録の中身は記録帳に残ります。</p>`, [{ t: 'やめる', v: false, cls: 'main' }, { t: '外す', v: true, cls: 'danger' }])) { emit(kid, 'kid', { gone: true }); s.kids = s.kids.filter(k => k !== kid); app.kid = null; save(); s.kids.length || parentOnly ? go('parent') : go('setup'); } },
     add: () => { const k = addKid({ name: `${s.kids.length + 1}人目`, color: 'leaf', entry: entryForGrade(1, T) }); go('parent', { tab: 'set', id: k.id }); },
@@ -3270,9 +3530,16 @@ const { book, store, go, app, getData, loadKid, openBook, parentOnly } = mjs_ui_
 
 
 
+const { play, sleep } = mjs_ui_sfx_js;
+const { wake } = mjs_ui_bgm_js;
 
 function boot() { app.kid = null; const s = store.state; go(parentOnly ? (s.viewer ? 'pin' : s.pin ? 'pin' : 'osetup') : s.kids.length ? 'who' : 'setup'); }
 if (store.recovered) console.warn('記録がこわれていたので、1つ前の控えから戻しました');
+// iPhone・iPad は、触るまで音が出ない。触るたびに、止まっていた音の機械を起こす
+for (const n of ['touchend', 'click', 'keydown']) document.addEventListener(n, wake, { capture: true, passive: true });
+// ボタンの音。答え合わせ・宝箱など、自分の音が続くボタンと、おうちの人の画面では鳴らさない
+document.addEventListener('click', e => { const b = e.target.closest?.('button'); if (b && !b.disabled && !/^(parent|pin|viewer|setup|osetup)$/.test(document.documentElement.dataset.view) && !b.matches('[data-ok],[data-open],[data-hint],[data-say1],[data-say2],[data-read],[data-au]')) play('tap'); }, true);
+document.addEventListener('visibilitychange', () => sleep(document.hidden)); addEventListener('pagehide', () => sleep(true));
 let day = new Date().toDateString();
 openBook().then(() => {
   boot(); book.sync.run(); setInterval(() => { if (!document.hidden) book.sync.run(); }, 60000); addEventListener('online', () => book.sync.run());
