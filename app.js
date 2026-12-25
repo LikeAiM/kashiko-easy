@@ -1917,6 +1917,10 @@ const { plainText } = mjs_core_text_js;
 const TYPES = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'kanji-write', 'listen', 'free'];
 const asList = v => Array.isArray(v) ? v : [v];
 const choiceText = c => typeof c === 'string' ? c : (c.text ?? '');
+/** 同じ中身か。文字があれば文字で、絵だけなら絵でくらべる */
+const sameChoice = (a, b) => choiceText(a) || choiceText(b) ? choiceText(a) === choiceText(b) : a?.svg === b?.svg;
+/** 記録に残す名前。絵だけの時は、絵についた名前 */
+const choiceName = c => choiceText(c) || /aria-label="([^"]*)"/.exec(c?.svg || '')?.[1] || '絵';
 const kanaNorm = s => toHalfKeepBar(s).replace(/\s+/g, ' ').trim();
 function toHalfKeepBar(s) { return String(s).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').replace(/[’‘]/g, "'"); }
 const sameKana = (a, b, strict) => { const x = kanaNorm(a), y = kanaNorm(b); return strict ? x === y : x.toLowerCase() === y.toLowerCase(); };
@@ -1949,7 +1953,7 @@ function gradeAnswer(q, r) {
     case 'choice': case 'listen': return { ok: r === q.answer };
     case 'multi': { const a = [...r].sort().join(), b = [...q.answer].sort().join(); return { ok: a === b }; }
     case 'order': return { ok: [q.items, ...(q.accept || [])].some(o => o.length === r.length && o.every((t, i) => t === r[i])) };
-    case 'match': return { ok: q.pairs.every((p, i) => r[i] != null && choiceText(q.pairs[r[i]][1]) === choiceText(p[1])) };
+    case 'match': return { ok: q.pairs.every((p, i) => r[i] != null && sameChoice(q.pairs[r[i]][1], p[1])) };
     case 'kana': return { ok: [q.answer, ...(q.accept || [])].some(a => sameKana(a, r, q.strictCase)) };
     case 'kanji-write': return { ok: r.length === [...q.kanji].length && r.every(kanjiOk) };
     case 'free': return { ok: null };
@@ -1976,7 +1980,7 @@ function maxTries(q) {
   return 3;
 }
 
-return { TYPES, asList, choiceText, askedForm, gradeAnswer, answerText, maxTries };
+return { TYPES, asList, choiceText, sameChoice, choiceName, askedForm, gradeAnswer, answerText, maxTries };
 })();
 const mjs_ui_writer_js = (() => {
 // 指で書いて、1画ずつ書き順を見るます。
@@ -2053,7 +2057,7 @@ return { makeWriter };
 })();
 const mjs_ui_inputs_js = (() => {
 // type ごとの答える所。どれも { ready(), value(), show(ok), reset() } を返す。
-const { asList, choiceText } = mjs_core_grade_js;
+const { asList, choiceText, sameChoice } = mjs_core_grade_js;
 const { renderText, numHtml, esc } = mjs_core_text_js;
 const { L, low, app, $ } = mjs_ui_app_js;
 const { ICON } = mjs_ui_art_js;
@@ -2123,7 +2127,7 @@ function match(q, el, ctx) {
   const btn = (side, i) => `<button type="button" class="mt" data-side="${side}" data-i="${i}">${face(q.pairs[i][side === 'l' ? 0 : 1])}</button>`;
   el.innerHTML = `<div class="match"><svg class="lines" aria-hidden="true"></svg><div class="col">${q.pairs.map((_, i) => btn('l', i)).join('')}</div><div class="col">${rs.map(i => btn('r', i)).join('')}</div></div><p class="small">${L('ひだりを おして、つぎに みぎを おすと せんで つながるよ。', '左を押して、次に右を押すと線でつながるよ。')}</p>`;
   const box = $(el, '.match'), at = (s, i) => box.querySelector(`[data-side=${s}][data-i="${i}"]`);
-  const lines = () => { const r = box.getBoundingClientRect(); $(el, '.lines').innerHTML = link.map((j, i) => { if (j == null) return ''; const a = at('l', i).getBoundingClientRect(), b = at('r', j).getBoundingClientRect(); return `<path class="${lock ? (choiceText(q.pairs[j][1]) === choiceText(q.pairs[i][1]) ? 'ok' : 'ng') : ''}" d="M${a.right - r.left} ${a.top + a.height / 2 - r.top}L${b.left - r.left} ${b.top + b.height / 2 - r.top}"/>`; }).join(''); };
+  const lines = () => { const r = box.getBoundingClientRect(); $(el, '.lines').innerHTML = link.map((j, i) => { if (j == null) return ''; const a = at('l', i).getBoundingClientRect(), b = at('r', j).getBoundingClientRect(); return `<path class="${lock ? (sameChoice(q.pairs[j][1], q.pairs[i][1]) ? 'ok' : 'ng') : ''}" d="M${a.right - r.left} ${a.top + a.height / 2 - r.top}L${b.left - r.left} ${b.top + b.height / 2 - r.top}"/>`; }).join(''); };
   const draw = () => { box.querySelectorAll('.mt').forEach(b => { const i = +b.dataset.i, s = b.dataset.side; b.classList.toggle('on', sel?.s === s && sel.i === i); b.classList.toggle('linked', s === 'l' ? link[i] != null : link.includes(i)); b.disabled = lock; }); lines(); ctx.change(); };
   el.onclick = e => {
     const b = e.target.closest('.mt'); if (!b || lock) return; const s = b.dataset.side, i = +b.dataset.i;
@@ -3014,7 +3018,7 @@ const { play } = mjs_ui_sfx_js;
 const { scene, hold, pacer } = mjs_ui_bgm_js;
 const { makeInput } = mjs_ui_inputs_js;
 const { renderText, plainText } = mjs_core_text_js;
-const { gradeAnswer, answerText, maxTries, choiceText } = mjs_core_grade_js;
+const { gradeAnswer, answerText, maxTries, choiceText, choiceName } = mjs_core_grade_js;
 const { TEST_PASS, fixing, fixUnits, isFinished } = mjs_core_progress_js;
 const { pickNext } = mjs_core_plan_js;
 const { nextLesson, reviewLesson, lessonFor, lessonMinutes, goalState } = mjs_core_path_js;
@@ -3239,12 +3243,13 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   intro();
   return () => { gone = true; clean(); end(false); };
 });
-/** 正解の見せ方。絵だけの選択肢は絵で出す */
-function answerHtml(q) { const c = q.type === 'choice' || q.type === 'listen' ? q.choices[q.answer] : null; return c?.svg && !c.text ? `<span class="apic">${c.svg}</span>` : renderText(answerText(q)); }
+/** 正解の見せ方。絵だけの選択肢は絵で出す。線むすびに絵がある時は、組ごとにならべる */
+const sideHtml = c => c.svg && !c.text ? `<span class="apic">${c.svg}</span>` : `<span>${renderText(choiceText(c))}</span>`;
+function answerHtml(q) { if (q.type === 'match' && q.pairs.some(p => p.some(c => c.svg && !c.text))) return `<span class="apairs">${q.pairs.map(p => `<span class="apair">${sideHtml(p[0])}<i>—</i>${sideHtml(p[1])}</span>`).join('')}</span>`; const c = q.type === 'choice' || q.type === 'listen' ? q.choices[q.answer] : null; return c?.svg && !c.text ? `<span class="apic">${c.svg}</span>` : renderText(answerText(q)); }
 const confetti = () => `<div class="confetti" aria-hidden="true">${Array.from({ length: 18 }, (_, i) => `<i style="--x:${(i * 53) % 100};--d:${(i * 37) % 90 / 100}s;--h:${(i * 67) % 360}"></i>`).join('')}</div>`;
 const pick = a => a[Math.floor(Math.random() * a.length)];
 function said(q, v) {
-  switch (q.type) { case 'number': return v.map(x => /\//.test(x) ? `{${x}}` : x).join('、'); case 'choice': case 'listen': return answerText({ ...q, answer: v }); case 'multi': return answerText({ ...q, answer: [...v].sort() }); case 'order': return v.join(' → '); case 'match': return q.pairs.map((p, i) => `${choiceText(p[0]) || '絵'} — ${v[i] == null ? '' : choiceText(q.pairs[v[i]][1]) || '絵'}`).join('、'); case 'kanji-write': return ''; default: return String(v); }
+  switch (q.type) { case 'number': return v.map(x => /\//.test(x) ? `{${x}}` : x).join('、'); case 'choice': case 'listen': return answerText({ ...q, answer: v }); case 'multi': return answerText({ ...q, answer: [...v].sort() }); case 'order': return v.join(' → '); case 'match': return q.pairs.map((p, i) => `${choiceName(p[0])} — ${v[i] == null ? '' : choiceName(q.pairs[v[i]][1])}`).join('、'); case 'kanji-write': return ''; default: return String(v); }
 }
 function memoPad(d) {
   const cv = $(d, 'canvas'); let g = null, p = null;
