@@ -191,8 +191,23 @@ function newKid({ id, name, entry, color }) {
   return { id, name, entry, color, coins: 0, q: {}, units: {}, days: {}, kanji: {}, today: null,
     settings: { ahead: {}, now: {}, coinCap: COIN_CAP, sound: true, battle: true } };
 }
-const unitState = (kid, uid) => kid.units[uid] ||= { level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] };
-const peekUnit = (kid, uid) => kid.units[uid] || { level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] };
+/* ---- 単元の進みは、問題の版ごとに分ける ----
+   単元のファイルの version は、問題を全部新しくした時だけ上がる（番号も全部新しい）。その時、マップ・難しさ・説明・テスト・苦手は、新しい版の記録だけで1から数える。前の版の分は消さずに残し、ゴールドの節目の計算でだけ使う（path.js の monthPart）
+   1版の置き場所は単元の番号のまま、2版からは「番号@2」。日付や端末の時計は使わないので、古い版の端末から後で届いた記録も、どの端末でも同じ所に入る */
+const slot = (id, ver) => Number.isInteger(ver) && ver > 1 ? `${id}@${ver}` : id;
+const newUnit = () => ({ level: 1, up: 0, down: 0, n: 0, ok: 0, seen: 0, lesson: false, tests: [] });
+/** ver は、その記録の時の単元の版 */
+const unitState = (kid, uid, ver) => kid.units[slot(uid, ver)] ||= newUnit();
+/** 今の版の進み。unit は content の単元（unitId と version） */
+const peekUnit = (kid, unit) => kid.units[slot(unit.unitId, unit.version)] || newUnit();
+/** 置き場所の名前 → [単元の番号, 版] */
+const unitOf = key => { const [id, v] = key.split('@'); return [id, Number(v) || 1]; };
+/** その単元の、全部の版の進み */
+const allVers = (kid, id) => Object.keys(kid.units).filter(k => k === id || k.startsWith(id + '@')).map(k => kid.units[k]);
+/** 前の版の問題をやったことがある（「もんだいが あたらしく なったよ」を出すため） */
+const renewed = (kid, unit) => unit.version > 1 && Object.entries(kid.units).some(([k, u]) => { const [id, v] = unitOf(k); return id === unit.unitId && v < unit.version && (u.n > 0 || u.lesson || !!u.les); });
+/** 記録のある単元の、今の版 */
+const mine = (kid, content) => [...new Set(Object.keys(kid.units).map(k => unitOf(k)[0]))].map(id => content.unit(id)).filter(Boolean);
 const dayState = (kid, day) => kid.days[day] ||= { sec: 0, n: 0, ok: 0, coins: 0, done: false, sub: {} };
 
 /**
@@ -202,7 +217,7 @@ const dayState = (kid, day) => kid.days[day] ||= { sec: 0, n: 0, ok: 0, coins: 0
 function record(kid, q, result, { now = new Date(), sec = 0, test = false, coin = true } = {}) {
   const today = dayKey(now), out = { coin: 0, up: false, down: false };
   const rec = kid.q[q.key] ||= { n: 0, ok: 0 };
-  const u = unitState(kid, q.unitId), d = dayState(kid, today), good = result === 'ok';
+  const u = unitState(kid, q.unitId, q.ver), d = dayState(kid, today), good = result === 'ok';
   if (!rec.n) u.seen++;
   rec.n++; rec.last = today; if (good) rec.ok++;
   if (result === 'ng') rec.bad = 1; else delete rec.bad; // まちがえたままで、まだ直せていない（ヒントの後の正解でも、直せたと数える）
@@ -232,7 +247,7 @@ function dueKeys(kid, today) {
 function practiceSize(unit) { return unit.practice.reduce((s, q) => s + (q.generator ? (q.count || 5) : 1), 0); }
 /** まとめテストを受けてよい日か。受け直しは、次の日から、直しがすんだ後 */
 function testGate(kid, unit, today) {
-  const u = peekUnit(kid, unit.unitId), last = u.tests.at(-1); if (!unit.tests.length || isFinished(kid, unit)) return false;
+  const u = peekUnit(kid, unit), last = u.tests.at(-1); if (!unit.tests.length || isFinished(kid, unit)) return false;
   if (u.tests.length >= FIX_FROM) return last.d < today; // 直しを待つ間も、次の日からは、受け直して8割で合格してもよい
   return !last || (last.d < today && !Object.entries(kid.q).some(([k, r]) => r.box === 0 && r.due && unit.questions.some(q => q.id === k.split('#')[0])));
 }
@@ -248,37 +263,37 @@ const fixDay = (unit, t) => { if (!t.fix) return null; const l = fixList(unit, t
 const testDay = (unit, u) => u.tests.map(t => passed(t) || t.old ? t.d : fixDay(unit, t)).filter(Boolean).sort()[0] || null;
 /** 直しを待っている単元の、残りの問題 [{ key, n まちがえた回数 }]。待っていなければ null */
 function fixing(kid, unit) {
-  const u = peekUnit(kid, unit.unitId); if (u.tests.length < FIX_FROM || testDay(unit, u)) return null;
+  const u = peekUnit(kid, unit); if (u.tests.length < FIX_FROM || testDay(unit, u)) return null;
   return u.tests.filter(t => t.fix).map(t => fixList(unit, t).filter(([, x]) => !x.d).map(([key, x]) => ({ key, n: x.n || 0 }))).reduce((a, l) => !a || l.length <= a.length ? l : a, null);
 }
 /** 直しを待っている単元の全部 [{ unit, left }]。あと少しの単元を先に */
-const fixUnits = (kid, content) => Object.entries(kid.units).filter(([, u]) => u.tests.length >= FIX_FROM).map(([id]) => content.unit(id)).filter(Boolean).map(unit => ({ unit, left: fixing(kid, unit) })).filter(x => x.left?.length).sort((a, b) => a.left.length - b.left.length);
+const fixUnits = (kid, content) => mine(kid, content).map(unit => ({ unit, left: fixing(kid, unit) })).filter(x => x.left?.length).sort((a, b) => a.left.length - b.left.length);
 /** そのうち、今日出せるもの（テストの次の日から。今日もうやった問題は、また明日） */
 const fixDue = (kid, content, today) => fixUnits(kid, content).flatMap(x => x.left).filter(x => content.question(x.key) && !(kid.q[x.key]?.last >= today));
 /** 1問の答えを、直しの控えに書く。テストの日より後に、自力で正解した時だけ直ったことにする */
 function fixAnswer(kid, e, day) {
-  const u = kid.units[e.unitId]; if (!u || e.result === 'free') return;
+  const u = kid.units[slot(e.unitId, e.ver)]; if (!u || e.result === 'free') return;
   for (const t of u.tests) { const x = t.fix?.[e.key]; if (x && !x.d && day > t.d) { if (e.result === 'ok') x.d = day; else x.n = (x.n || 0) + 1; } }
 }
 function readyForTest(kid, unit, today) {
-  const u = peekUnit(kid, unit.unitId); if (!testGate(kid, unit, today)) return false;
+  const u = peekUnit(kid, unit); if (!testGate(kid, unit, today)) return false;
   const size = practiceSize(unit);
   return u.seen >= size || (u.level >= 2 && u.seen >= Math.min(20, size));
 }
 function isFinished(kid, unit) {
-  const u = peekUnit(kid, unit.unitId);
+  const u = peekUnit(kid, unit);
   if (!unit.tests.length) return u.seen >= practiceSize(unit) && u.seen > 0;
   return !!testDay(unit, u);
 }
 /** 0〜1 */
 function unitProgress(kid, unit) {
   if (isFinished(kid, unit)) return 1;
-  const u = peekUnit(kid, unit.unitId), size = practiceSize(unit) || 1;
+  const u = peekUnit(kid, unit), size = practiceSize(unit) || 1;
   return Math.min(.95, (u.lesson ? .1 : 0) + .7 * Math.min(1, u.seen / size) + (u.tests.length ? .15 : 0));
 }
 /** e は test の記録。ng はまちがえた問題の番号で、直しの決まりができた後の版だけが書く。無い記録（前の版）の3回目からは、前の決まりのまま終わりにする */
 function addTest(kid, e, now = new Date()) {
-  const u = unitState(kid, e.unitId), t = { d: dayKey(now), score: e.score, total: e.total }; u.tests.push(t);
+  const u = unitState(kid, e.unitId, e.ver), t = { d: dayKey(now), score: e.score, total: e.total }; u.tests.push(t);
   if (u.tests.length >= FIX_FROM) { if (!e.ng) t.old = true; else if (!passed(t) && e.ng.length) t.fix = Object.fromEntries(e.ng.map(k => [k, {}])); }
 }
 function rate(kid, days) {
@@ -289,10 +304,10 @@ function rate(kid, days) {
 }
 /** 5問以上やって、正答率 75% より下の単元。低い順 */
 function weakUnits(kid, content) {
-  return Object.entries(kid.units).map(([id, u]) => ({ unit: content.unit(id), n: u.n, rate: u.n ? u.ok / u.n : 1 })).filter(x => x.unit && x.n >= 5 && x.rate < .75).sort((a, b) => a.rate - b.rate);
+  return mine(kid, content).map(unit => { const u = peekUnit(kid, unit); return { unit, n: u.n, rate: u.n ? u.ok / u.n : 1 }; }).filter(x => x.n >= 5 && x.rate < .75).sort((a, b) => a.rate - b.rate);
 }
 
-return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, dayState, record, addCoins, dueKeys, practiceSize, testGate, FIX_FROM, testDay, fixing, fixUnits, fixDue, fixAnswer, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
+return { RAISE_AFTER, LOWER_AFTER, REVIEW_GAPS, TEST_PASS, COIN_CAP, newKid, unitState, peekUnit, unitOf, allVers, renewed, dayState, record, addCoins, dueKeys, practiceSize, testGate, FIX_FROM, testDay, fixing, fixUnits, fixDue, fixAnswer, readyForTest, isFinished, unitProgress, addTest, rate, weakUnits };
 })();
 const mjs_core_plan_js = (() => {
 // 何を出すか：今の単元、次の1問。1回ずつのレッスンと今月のマップは path.js。
@@ -327,13 +342,15 @@ function currentUnit(kid, content, subject, today) {
   if (pick) return content.unit(pick.unitId);
   return content.unit([...list].sort((a, b) => acc(kid, a) - acc(kid, b))[0].unitId); // 全部終わったら苦手なものをもう一度
 }
-const acc = (kid, u) => { const s = peekUnit(kid, u.unitId); return s.n ? s.ok / s.n : 0; };
+const acc = (kid, u) => { const s = peekUnit(kid, u); return s.n ? s.ok / s.n : 0; };
 
 const WEIGHT = { kokugo: 3, sansu: 3, rika: 2, shakai: 2, eigo: 2 };
 
 /** 漢字の単元。数が多いので、ほかの単元と並べて少しずつ進める */
 const isKanjiUnit = u => u.practice.filter(q => q.type === 'kanji-write').length > u.practice.length / 3;
 const genCount = (kid, q) => kid.gen?.[q.id] || 0;
+/** 今の版の問題になってからやった数。種は上の通し番号を使うので、前の版と同じ計算は出ない */
+const genNow = (kid, q) => q.ver > 1 ? kid.gen?.[`${q.id}@${q.ver}`] || 0 : genCount(kid, q);
 /** 計算練習の次の種。毎回ちがう数になる。avoid は今日もう出た問題文 */
 function nextSeed(kid, q, avoid = new Set()) { let s = genCount(kid, q) + 1; for (let i = 0; i < 30 && (kid.q[`${q.id}#${s}`] || avoid.has(instantiate(q, s).prompt)); i++) s++; return s; }
 
@@ -342,12 +359,12 @@ function nextSeed(kid, q, avoid = new Set()) { let s = genCount(kid, q) + 1; for
  * want はレッスンの種類。まなぶ＝基本（3問続けてできたら標準）、れんしゅう＝標準（続けてまちがえたら基本）、ちょうせん＝応用。レッスンでは、今日やった問題を出さない
  */
 function pickNext(kid, unit, asked, lastQ = null, want = null, today = dayKey()) {
-  const lv = want === 'challenge' ? 3 : Math.min(want ? 2 : 3, peekUnit(kid, unit.unitId).level), used = new Set(asked.map(k => k.split('#')[0])), pick = want && today >= '2026-12-25' ? (today < '2027-04' && unit.thinTry || unit.thin)?.pick : null; // 新しい形（year.js の thinOf）では回数をへらすので、単元の始めから終わりまで、まんべんなくえらんだ問題を先に出す（year.js）
+  const lv = want === 'challenge' ? 3 : Math.min(want ? 2 : 3, peekUnit(kid, unit).level), used = new Set(asked.map(k => k.split('#')[0])), pick = want && today >= '2026-12-25' ? (today < '2027-04' && unit.thinTry || unit.thin)?.pick : null; // 新しい形（year.js の thinOf）では回数をへらすので、単元の始めから終わりまで、まんべんなくえらんだ問題を先に出す（year.js）
   const cand = unit.practice.map((q, i) => {
     const r = kid.q[q.key], timesHere = asked.filter(k => k.split('#')[0] === q.id).length, L = q.level || 1;
     let c = Math.abs(L - lv) * 100 + (L > lv ? 20 : 0) + i / 1000 + (pick && !pick.has(q.id) ? 30 : 0);
     if (want && want !== 'challenge' && L === 3) c += 300;  // 応用は「ちょうせん」に取っておく
-    if (q.generator) c += genCount(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += (r.ok ? 130 : 50) + (r.last === today ? want ? 1e6 : 400 : 0); // できた問題より、難しさが1つちがう初めての問題を先に
+    if (q.generator) c += genNow(kid, q) >= (q.count || 5) ? 45 : 5; else if (r) c += (r.ok ? 130 : 50) + (r.last === today ? want ? 1e6 : 400 : 0); // できた問題より、難しさが1つちがう初めての問題を先に
     if (r?.due) c += 200;                                   // 直しの日に出るものは、今日は後回し
     if (used.has(q.id)) c += q.generator ? timesHere * 30 : 1e6;
     if (lastQ?.passageId && q.passageId === lastQ.passageId && !r) c -= 260;
@@ -526,11 +543,11 @@ function makeContent(table, files) {
     const meta = table.find(u => u.unitId === f.unitId); if (!meta) continue;
     const passages = Object.fromEntries((f.passages || []).map(p => [p.id, p]));
     const questions = f.questions.map(q => ({ ...q, key: q.id, ver: f.version, unitId: f.unitId, subject: meta.subject, grade: meta.grade, passage: passages[q.passageId] }));
-    const u = { ...meta, abs: absOf(meta), lesson: f.lesson || [], questions, practice: questions.filter(q => !q.test), tests: questions.filter(q => q.test) };
+    const u = { ...meta, version: f.version, abs: absOf(meta), lesson: f.lesson || [], questions, practice: questions.filter(q => !q.test), tests: questions.filter(q => q.test) };
     byUnit.set(f.unitId, u); for (const q of questions) byQ.set(q.id, q);
   }
   const months = {}; for (const g of new Set([...byUnit.values()].map(u => u.grade))) months[g] = thinYear([...byUnit.values()].filter(u => u.grade === g));
-  const units = table.map(u => ({ ...u, ready: byUnit.has(u.unitId), abs: absOf(u) }))
+  const units = table.map(u => ({ ...u, ready: byUnit.has(u.unitId), version: byUnit.get(u.unitId)?.version, abs: absOf(u) }))
     .sort((a, b) => a.grade - b.grade || (a.order ?? 0) - (b.order ?? 0));
   return {
     /** 2026年12月25日（お試しシーズン）からの、学年ごと・月ごとの量（year.js の thinYear） */
@@ -940,7 +957,7 @@ const mjs_core_gold_js = (() => {
 //   大事な約束：①合計は「年間の金額＋プールに入れた合計」をこえない ②終えていない分・次の月の分は出ない ③前に見せた額は減らない ④金額は親が入れるまで 0 ⑤2026年12月25日より前は出さない
 //   ③のために：節目に着いたことは、その時の端末が記録に残す（reach。月・何番目・その時の月の額）。問題の数や設定が後で変わっても、着いた節目は消えない。どの端末でも、同じ記録からは同じ額になる
 //   ゴールドの1つ1つに番号を付けて数える：'2027-04.1'〜'.4' 節目の分 / '2027-04.h' ハイレベルの分 / 'old' 前の版（2026年12月）の形でたまった分。お試しの金額にふくめて数える
-const { peekUnit, TEST_PASS } = mjs_core_progress_js;
+const { allVers, TEST_PASS } = mjs_core_progress_js;
 const { NEW_FROM, NEW_TO, YEAR_FROM, TRY_MONTHS, monthDays, isNew, isTry } = mjs_core_year_js;
 const { HIGH_COIN } = mjs_core_pool_js;
 
@@ -1052,8 +1069,8 @@ function askTrouble(kid, a, today) {
 }
 /** 見た目だけの決まり（額は変えない）：100円以上は金塊、それより少なければ金のコイン（2026-12-25） */
 const BAR_YEN = 100, goldBar = yen => yen >= BAR_YEN;
-/** 合格しても数えないテスト：前に合格した単元と、同じ日の受け直し */
-const testDup = (kid, unitId, today) => peekUnit(kid, unitId).tests.some(t => t.d === today || (t.total && t.score >= t.total * TEST_PASS));
+/** 合格しても数えないテスト：前に合格した単元（前の版の問題での合格もふくむ）と、同じ日の受け直し */
+const testDup = (kid, unitId, today) => allVers(kid, unitId).some(u => u.tests.some(t => t.d === today || (t.total && t.score >= t.total * TEST_PASS)));
 /** 親が承認の前に見る「気になる所」。since より後の日だけ */
 function goldSigns(kid, today, since = '') {
   const g = peekGold(kid), pick = o => Object.entries(o).filter(([d]) => d >= since && d <= today), many = Object.entries(kid.days).filter(([d, v]) => d >= since && d <= today && (v.les?.length || 0) >= 10).map(([d]) => d);
@@ -1085,6 +1102,7 @@ const mjs_core_log_js = (() => {
 //   type: kid 名前と学年 / set 設定 / start・end 学習の始まりと終わり（les があれば1回のレッスン。daily は前の形の「きょうの学習」） / lesson 説明 / answer 1問 / step 単元の区切り / test まとめテスト / write 書き順の練習 / mark 親の評価 / buy ヒーローの強化 / exam 外のテストの偏差値（親） / gold ゴールド（act: reach 節目に着いた・keep ブーストする・ask もらう申し込み・back もどす申し込み・ok 承認・no 見送り・paid 入金した／引いた・gift ゴールドの代わりのかしコイン） / pool ハイレベル用のプール（家で1つ。kid は 'home'。pool.js） / prize ランクのお祝い（prize.js）
 //   end の high は、ハイレベルの組の結果（id・ok クリア・y その時の1つの額）、f は読まずに押しただけの回、ck は時計が前にもどっていた回。gold は、2027年3月までの前の形の控え（読むだけ）
 //   end の rp:1 は、ランクポイントができた後の版の印（rank.js）
+//   ver は、その時の単元の版（単元のファイルの version）。answer は始めから、lesson・step・test・end は 2026年12月25日の後の版から付く（withVer）
 //   cv:2 が付いた answer・end は、かしコインを「レッスンを終えた分」で数える（11 から）。付いていない前の記録は、前の決まり（正解1つで1枚）のまま
 const { newKid, record, unitState, dayState, addTest, fixAnswer, addCoins, TEST_PASS } = mjs_core_progress_js;
 const { heroAnswer, heroLesson, heroRace, heroRank, heroBuy, lessonCoins, HEROES } = mjs_core_hero_js;
@@ -1166,11 +1184,11 @@ const byTime = (a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 :
 const dayOf = e => dayKey(new Date(e.at));
 
 /** 月が変わって初めて進む時に、それまでの進みを残す（今月やった回数を数えるため） */
-function touch(kid, unitId, day) { const u = unitState(kid, unitId), ym = day.slice(0, 7); if (u.ym !== ym) { u.ym = ym; u.was = { les: { ...u.les }, extra: u.extra || 0 }; } return u; }
+function touch(kid, unitId, day, ver) { const u = unitState(kid, unitId, ver), ym = day.slice(0, 7); if (u.ym !== ym) { u.ym = ym; u.was = { les: { ...u.les }, extra: u.extra || 0 }; } return u; }
 /** レッスンが1回終わった。返り値の path はマップが進んだこと、goal は今日の目標にちょうど届いたこと */
-function lessonEnd(kid, { cv, res, f, rp, les: { k, u, s, b, goal: [max, min] } }, day) {
+function lessonEnd(kid, { cv, res, f, rp, ver, les: { k, u, s, b, goal: [max, min] } }, day) {
   const d = dayState(kid, day), out = { lesson: k }; (d.les ||= []).push({ k, u, s, b });
-  if (u && !f && k !== 'high') { const x = touch(kid, u, day); x.main = day; if (k !== 'test' && k !== 'bonus') { x.les ||= {}; x.les[k] = (x.les[k] || 0) + 1; } out.path = u; }
+  if (u && !f && k !== 'high') { const x = touch(kid, u, day, ver); x.main = day; if (k !== 'test' && k !== 'bonus') { x.les ||= {}; x.les[k] = (x.les[k] || 0) + 1; } out.path = u; }
   if ((k === 'review' || k === 'bonus') && !f && isNew(day)) { const ym = day.slice(0, 7), r = kid.rv ||= {}; r[ym] = (r[ym] || 0) + 1; out.path ||= k; } // 月の分の「ふくしゅう」に数える
   if (!d.goal && (d.les.length >= max || (d.les.length >= min && d.sec >= (isNew(day) && (rp || day >= YEAR_FROM) ? GOAL_SEC_NEW : GOAL_SEC)))) { d.goal = d.les.length; d.done = true; out.goal = true; }
   if (cv === 2) out.coin = addCoins(kid, day, lessonCoins(res || [0, 0, 0, 0]));
@@ -1190,16 +1208,16 @@ function applyEvent(kid, e) {
     case 'kid': if (e.gone) kid.gone = true; else { Object.assign(kid, { name: e.name, entry: e.entry, color: e.color }); kid.born ||= day; } return {};
     case 'set': { if (e.k === 'gold') return goldSet(kid, e, day); const [a, b] = e.k.split('.'); if (!b) kid.settings[a] = e.v; else if (e.v == null) delete kid.settings[a][b]; else kid.settings[a][b] = e.v; return {}; }
     case 'answer': {
-      const prev = kid.q[e.key]?.last, u = touch(kid, e.unitId, day), out = record(kid, { key: e.key, unitId: e.unitId, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test', coin: e.cv !== 2 }); heroAnswer(kid, e, day, out); rankAnswer(kid, e, prev, day); goldFix(kid, e, day); fixAnswer(kid, e, day);
+      const prev = kid.q[e.key]?.last, u = touch(kid, e.unitId, day, e.ver), out = record(kid, { key: e.key, unitId: e.unitId, ver: e.ver, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test', coin: e.cv !== 2 }); heroAnswer(kid, e, day, out); rankAnswer(kid, e, prev, day); goldFix(kid, e, day); fixAnswer(kid, e, day);
       if (e.level === 3 && e.ctx !== 'high' && kid.q[e.key]?.n === 1) (kid.seen3 ||= {})[e.key] = 1; // ハイレベルより先に答えを見た応用。ハイレベルには出さない
       if (e.ctx === 'calc') { const d = dayState(kid, day); d.calc = (d.calc || 0) + 1; }
       else if (e.ctx !== 'test' && kid.q[e.key].n === 1 && !e.les) u.extra = (u.extra || 0) + 1; // レッスンの外（前の形の学習・自由な練習）で初めて解いた問題も、マップの進みに数える
-      if (e.seed) (kid.gen ||= {})[e.key.split('#')[0]] = (kid.gen[e.key.split('#')[0]] || 0) + 1; return out;
+      if (e.seed) { const g = kid.gen ||= {}, id = e.key.split('#')[0]; for (const k of e.ver > 1 ? [id, `${id}@${e.ver}`] : [id]) g[k] = (g[k] || 0) + 1; } return out;
     }
     case 'start': if (e.rp) kid.v5 = true; return {}; // 新しい版（FORMAT 5）で始めた
-    case 'lesson': dayState(kid, day).sec += e.sec || 0; if (e.done) unitState(kid, e.unitId).lesson = true; return {};
-    case 'step': unitState(kid, e.unitId).main = day; return {};
-    case 'test': touch(kid, e.unitId, day); addTest(kid, e, now); goldTest(kid, e, day); return {};
+    case 'lesson': dayState(kid, day).sec += e.sec || 0; if (e.done) unitState(kid, e.unitId, e.ver).lesson = true; return {};
+    case 'step': unitState(kid, e.unitId, e.ver).main = day; return {};
+    case 'test': touch(kid, e.unitId, day, e.ver); addTest(kid, e, now); goldTest(kid, e, day); return {};
     case 'end': {
       const out = e.les && e.done ? lessonEnd(kid, e, day) : {}; if (!e.les) { if (e.race && e.done) heroRace(kid, e.race, out); else if (e.daily && e.done) dayState(kid, day).done = true; }
       if (out.lesson) goldEnd(kid, e, day, GOAL_SEC, out); const won = rankEnd(kid, day, out, e.rp === 1); if (won) heroRank(kid, out, won); return out;
@@ -1213,10 +1231,21 @@ function applyEvent(kid, e) {
   }
   return {};
 }
+/**
+ * 記録ごとの、単元の版（ver）を決める。answer には始めから入っている。lesson・step・test・end は、版を書く前のアプリの記録には無いので、同じ回（sid）の答え → 同じ端末のそれより前の答え、の順に決め、どちらも無ければ1版。
+ * 時計や届いた順は使わず、記録の中身だけで決まるので、どの端末でも同じになる。記録そのものは書きかえない
+ */
+function withVer(list) {
+  const sid = new Map(), dev = new Map(), id = (e, u) => `${e.sid}|${u}`; for (const e of list) if (e.type === 'answer' && e.sid && e.ver > 1) sid.set(id(e, e.unitId), e.ver); if (!list.some(e => e.type === 'answer' && e.ver > 1)) return list;
+  return list.map(e => {
+    if (e.type === 'answer') { dev.set(`${e.dev}|${e.unitId}`, e.ver); return e; } const u = ['lesson', 'step', 'test'].includes(e.type) ? e.unitId : e.type === 'end' ? e.les?.u : null; if (!u || e.ver != null) return e;
+    const ver = (e.sid && sid.get(id(e, u))) || dev.get(`${e.dev}|${u}`); return ver > 1 ? { ...e, ver } : e;
+  });
+}
 /** できごとの列から、その子の状態を作り直す。each(できごと, 結果) で途中も見られる */
 function replay(kidId, events, each) {
   const kid = newKid({ id: kidId, name: '？', entry: 2026, color: 'sky' });
-  for (const e of events.filter(e => e.kid === kidId).sort(byTime)) { const out = applyEvent(kid, e); each?.(e, out, kid); }
+  for (const e of withVer(events.filter(e => e.kid === kidId).sort(byTime))) { const out = applyEvent(kid, e); each?.(e, out, kid); }
   return kid;
 }
 const kidIds = events => [...new Set(events.filter(e => e.type === 'kid').map(e => e.kid))];
@@ -1645,6 +1674,7 @@ const hear = new Set();
 let timer = null; const soon = ms => { clearTimeout(timer); timer = setTimeout(() => book.sync?.run(), ms); };
 /** できごとを1つ残す。状態へ当てはめる・記録帳に足す・同期を頼む、をここでまとめて行う */
 function emit(kid, type, fields = {}, now = new Date()) {
+  const id = fields.unitId || fields.les?.u; if (id && fields.ver == null) fields = { ...fields, ver: app.content?.unit(id)?.version }; // どの版の問題での記録か（log.js）
   const e = makeEvent(store.state.device, kid.id, type, fields, now), out = applyEvent(kid, e); book.log.add([e]); if (poolEvent(e)) settle(); save(); soon(3000);
   for (const m of moments(e, out)) for (const f of hear) { try { f(m, e, out); } catch (x) { console.error(x); } }
   book.log.flush().then(() => { if (book.log.error) toast('記録を保存できませんでした。端末の空きを確認してください'); }); return { e, ...out };
@@ -2144,7 +2174,7 @@ const mjs_core_path_js = (() => {
 //   進みは全部、記録（log.js）を当てはめた kid から計算する。端末ごとの控えは使わないので、どの端末でも同じになる
 const { SEC } = mjs_core_time_js;
 const { dayKey, addDays, gradeOf, daysBetween, monthPos, schoolYear } = mjs_core_dates_js;
-const { dueKeys, peekUnit, testDay, testGate, fixing, fixDue } = mjs_core_progress_js;
+const { dueKeys, peekUnit, allVers, testDay, testGate, fixing, fixDue } = mjs_core_progress_js;
 const { subjectsFor } = mjs_core_content_js;
 const { currentUnit, targetAbs, isKanjiUnit, WEIGHT } = mjs_core_plan_js;
 const { shape: yearShape, lessonSec, share, isNew, isTry, seasonFrom, TRY_MONTHS } = mjs_core_year_js;
@@ -2166,7 +2196,9 @@ function tally(unit, { les = {}, extra = 0 }, day, tested) {
   for (const k of STAGES) { let d = Math.min(s[k].length, les[k] || 0); while (go && d < s[k].length && x >= s[k][d]) x -= s[k][d++]; if (d < s[k].length) go = false; out[k] = d; }
   out.n = out.learn + out.drill + out.challenge + out.test; return out;
 }
-const unitDone = (kid, unit, day) => { const u = peekUnit(kid, unit.unitId); return tally(unit, u, day, testDay(unit, u)); };
+const unitDone = (kid, unit, day) => { const u = peekUnit(kid, unit); return tally(unit, u, day, testDay(unit, u)); };
+/** ゴールドの節目に数える回数。問題が新しくなった単元は、種類ごとに、いちばん多くやった版の分だけ（前の分はへらさず、やり直しは前をこえた分だけふえる。まとめテストも1回だけ） */
+const paidDone = (kid, unit, day) => { const l = allVers(kid, unit.unitId).map(u => tally(unit, u, day, testDay(unit, u))), top = k => Math.max(0, ...l.map(d => d[k])); return [...STAGES, 'test'].reduce((t, k) => t + top(k), 0); };
 /** その月に初めてやる前の、終わった回数 */
 const doneBefore = (unit, u, day) => tally(unit, u.was, day, testDay(unit, u) < u.ym && testDay(unit, u)).n;
 /** 今できる種類。基本（まなぶ）が終わると「れんしゅう」と「ちょうせん」が開く */
@@ -2175,7 +2207,7 @@ function openKinds(kid, unit, today) {
   return { learn: !base, drill: base && more('drill'), challenge: base && more('challenge'), test: base && !more('drill') && more('test') && testGate(kid, unit, today) };
 }
 /** 自動で進む種類。直しを待っている単元のテストは、マップから自分でえらんだ時だけ */
-const autoKind = (kid, unit, today) => { const o = openKinds(kid, unit, today); if (fixing(kid, unit)) o.test = false; return o.learn ? 'learn' : o.challenge && peekUnit(kid, unit.unitId).level >= 3 ? 'challenge' : ['drill', 'challenge', 'test'].find(k => o[k]); };
+const autoKind = (kid, unit, today) => { const o = openKinds(kid, unit, today); if (fixing(kid, unit)) o.test = false; return o.learn ? 'learn' : o.challenge && peekUnit(kid, unit).level >= 3 ? 'challenge' : ['drill', 'challenge', 'test'].find(k => o[k]); };
 
 /* ---- 今月のマップ ---- */
 /** 新しい形：その教科の、ym の月の単元と、その月の分 [start, end)。月に単元がない教科は、その月はお休み。回数は、見る日でなく ym のシーズンの形で数える */
@@ -2184,15 +2216,15 @@ function newRows(kid, content, subject, ym, today) {
   let at = targetAbs(kid, subject, ym + '-15'); if (!on(at).length) at = (g - 1) * 12 + monthPos(+ym.slice(5)); // 先取りの先に単元がない時は、学校の月
   const first = pin && !kid.settings.ahead[subject] && daysBetween(pin.d, today) < 45 ? pin.unitId : null, now = today.slice(0, 7);
   return on(at).sort((a, b) => (b.unitId === first) - (a.unitId === first)).map(unit => {
-    const s = shape(unit, ym), [start, end] = share(s, absIn(unit), at), u = peekUnit(kid, unit.unitId), done = unitDone(kid, unit, ym), before = u.ym === now && u.was ? doneBefore(unit, u, ym) : done.n, total = Math.max(0, end - before), left = Math.max(0, end - done.n);
-    return { unit, shape: s, done, start, end, total, left, n: total - Math.min(total, left) };
+    const s = shape(unit, ym), [start, end] = share(s, absIn(unit), at), u = peekUnit(kid, unit), done = unitDone(kid, unit, ym), before = u.ym === now && u.was ? doneBefore(unit, u, ym) : done.n, total = Math.max(0, end - before), left = Math.max(0, end - done.n);
+    return { unit, shape: s, done, paid: paidDone(kid, unit, ym), start, end, total, left, n: total - Math.min(total, left) };
   });
 }
 /** ym の月の分の進み（ゴールドの節目に使う）：{ n 終わった回数, total 全部, rows } */
 function monthPart(kid, content, ym, today) {
   const rows = subjectsFor(gradeOf(kid, ym + '-15')).flatMap(s => newRows(kid, content, s, ym, today));
   const rev = reviewPart(kid, content, ym, today);
-  return { rows, rev, total: rev.total + rows.reduce((t, r) => t + r.end - r.start, 0), n: rev.n + rows.reduce((t, r) => t + Math.min(r.end - r.start, Math.max(0, r.done.n - r.start)), 0) };
+  return { rows, rev, total: rev.total + rows.reduce((t, r) => t + r.end - r.start, 0), n: rev.n + rows.reduce((t, r) => t + Math.min(r.end - r.start, Math.max(0, r.paid - r.start)), 0) };
 }
 /** シーズンの始めから ym までの、月ごとの「ふくしゅう」の回数 { total 決まった回数, n 終わった回数 }。その月にやった分を先に数え、あまりは前の月の足りない所へ（古い月から）。次の月の分にはしない */
 function reviewParts(kid, content, ym) {
@@ -2216,7 +2248,7 @@ function monthRows(kid, content, subject, today) {
   const t = targetAbs(kid, subject, today), at = list.flatMap(u => u.abs).reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) || (Math.abs(b - t) === Math.abs(a - t) && b > a) ? b : a); // 今の月に単元がなければ、いちばん近い月
   const pin = kid.settings.now[subject], first = pin && !kid.settings.ahead[subject] && daysBetween(pin.d, today) < 45 ? pin.unitId : null, ym = today.slice(0, 7);
   return list.filter(u => u.abs.includes(at)).sort((a, b) => (b.unitId === first) - (a.unitId === first)).map(({ unitId }) => {
-    const unit = content.unit(unitId), s = shape(unit, today), u = peekUnit(kid, unitId), done = unitDone(kid, unit, today), ms = [...new Set(unit.abs)].sort((a, b) => a - b), i = ms.indexOf(at);
+    const unit = content.unit(unitId), s = shape(unit, today), u = peekUnit(kid, unit), done = unitDone(kid, unit, today), ms = [...new Set(unit.abs)].sort((a, b) => a - b), i = ms.indexOf(at);
     const end = i === ms.length - 1 ? s.total : Math.round(s.total * (i + 1) / ms.length), before = u.ym === ym && u.was ? doneBefore(unit, u, today) : done.n;
     return { unit, shape: s, done, end, total: Math.max(0, end - before), left: Math.max(0, end - done.n) };
   }).map(r => ({ ...r, n: r.total - Math.min(r.total, r.left) }));
@@ -2307,8 +2339,8 @@ function kanjiStep(kid, content, today, n) {
 }
 /** 苦手の復習：今日が日の直し → 正解の割合が低い問題。まだの問題はマップの分に残し、今日やった問題は出さない */
 function weakStep(kid, content, today, n, again) {
-  const { n: fix, keys: due } = dueList(kid, content, today), rate = q => { const r = kid.q[q.key]; return r ? r.ok / r.n : 1; }, unit = q => { const u = peekUnit(kid, q.unitId); return u.n ? u.ok / u.n : 1; };
-  const l = learnt(kid, content, today).filter(u => kid.units[u.unitId]?.n).flatMap(u => u.practice).filter(q => !q.generator && kid.q[q.key] && !kid.q[q.key].due && (again || kid.q[q.key].last !== today)).sort((a, b) => rate(a) - rate(b) || unit(a) - unit(b) || older(kid, a, b));
+  const { n: fix, keys: due } = dueList(kid, content, today), rate = q => { const r = kid.q[q.key]; return r ? r.ok / r.n : 1; }, unit = q => { const u = peekUnit(kid, content.unit(q.unitId)); return u.n ? u.ok / u.n : 1; };
+  const l = learnt(kid, content, today).filter(u => peekUnit(kid, u).n).flatMap(u => u.practice).filter(q => !q.generator && kid.q[q.key] && !kid.q[q.key].due && (again || kid.q[q.key].last !== today)).sort((a, b) => rate(a) - rate(b) || unit(a) - unit(b) || older(kid, a, b));
   const keys = [...due, ...l.map(q => q.key)].slice(0, n); return keys.length >= (again || fix ? 1 : 3) ? { kind: 'weak', keys, count: keys.length } : null;
 }
 /** 前の単元で、まだ解いていない問題（月の分をへらした時に外れたものなど）。今月と、残っている単元のものは入れない */
@@ -2649,16 +2681,17 @@ function highSets(unit) { const l = unit.practice.filter(q => q.level === 3 && !
 const highOpen = (kid, content, today) => isNew(today) && (reached(kid, today.slice(0, 7), today) >= 4 || partStage(kid, content, today.slice(0, 7), today).s >= 4);
 /**
  * 月の分の進み → { s 終わった節目 0〜4, n, total, left 次の節目まであと何回, fix まだ直していないまちがいの数 }
+ * redo は、問題が新しくなってやり直している単元があり、前にやった分がこの月の節目に入っている時（マップの「あと何回」とずれる）
  * 4つ目は、全部の回が終わり、まちがえたままの問題を直した時。まとめテストが終わったかは progress.js の testDay
  */
 function partStage(kid, content, ym, today) {
-  const { rows, n, total } = monthPart(kid, content, ym, today); if (!total) return { s: 0, n, total, left: 0, fix: 0 };
+  const { rows, n, total } = monthPart(kid, content, ym, today), part = (r, n) => Math.min(r.end, Math.max(r.start, n)), redo = rows.some(r => part(r, r.paid) > part(r, r.done.n)); if (!total) return { s: 0, n, total, left: 0, fix: 0, redo };
   let s = Math.min(4, Math.floor(n * 4 / total)), fix = 0;
   if (s === 4) {
     const all = new Set(rows.map(r => r.unit.unitId));
     fix = Object.entries(kid.q).filter(([k, r]) => { return r.bad && r.due <= today && all.has(content.question(k)?.unitId); }).length; if (fix) s = 3;
   }
-  return { s, n, total, left: s < 4 && !fix ? Math.ceil(total * (s + 1) / 4) - n : 0, fix };
+  return { s, n, total, left: s < 4 && !fix ? Math.ceil(total * (s + 1) / 4) - n : 0, fix, redo };
 }
 /** 節目に着いたのに、まだ記録していないもの → 残す記録（reach）の一覧 */
 function newSteps(kid, content, today) {
@@ -2782,7 +2815,7 @@ view('gold', el => {
   const row = i.asks.map(a => ({ ...a, S: a.t === 'back' ? BACK : ASK }));
   el.innerHTML = `${top(NAME)}<div class="page narrow gdpage" style="--bc:${k.c};--bs:${k.s}">
     ${i.pool ? `<section class="card gdpool"><div class="gdrow">${goldPic(goldBar(i.pool))}<div><p class="kicker">${L('まとめて もらえるよ', 'まとめてもらえるよ')}</p><p class="big2">${yen(i.pool)}</p></div></div><ul class="plain">${Object.entries(i.lump).map(([k, v]) => `<li><span>${v < 0 ? L('まえに おおく もらった ぶん', '前に多くもらった分') : itemName(k)}</span><b>${yen(v)}</b></li>`).join('')}</ul><button class="btn main wide" data-act="lump">${L('まとめて もらう', 'まとめてもらう')}</button></section>` : ''}
-    ${x.cap ? `<section class="card"><h2>${L(`${mon(ym)}の ゴールド`, `${mon(ym)}のゴールド`)}　<small>${L(`ぜんぶで ${yen(x.cap)}`, `全部で${yen(x.cap)}`)}</small></h2><ol class="gdsteps">${x.parts.map(p => `<li class="${p.st}"><i>${p.st === 'lock' ? p.k : p.st === 'keep' ? ICON.bolt : p.st === 'open' ? '！' : ICON.check}</i><b>${yen(p.yen)}</b><small>${PART[p.st]()}</small></li>`).join('')}</ol>${bar(p.n, p.total)}<p class="small">${next}</p></section>` : ''}
+    ${x.cap ? `<section class="card"><h2>${L(`${mon(ym)}の ゴールド`, `${mon(ym)}のゴールド`)}　<small>${L(`ぜんぶで ${yen(x.cap)}`, `全部で${yen(x.cap)}`)}</small></h2><ol class="gdsteps">${x.parts.map(p => `<li class="${p.st}"><i>${p.st === 'lock' ? p.k : p.st === 'keep' ? ICON.bolt : p.st === 'open' ? '！' : ICON.check}</i><b>${yen(p.yen)}</b><small>${PART[p.st]()}</small></li>`).join('')}</ol>${bar(p.n, p.total)}<p class="small">${next}</p>${p.redo ? `<p class="small">${L('もんだいが あたらしく なったよ。まえに やった ぶんも、ふしめに はいって いるよ。', '問題が新しくなった単元があるよ。前にやった分も、節目に入っているよ。')}</p>` : ''}</section>` : ''}
     ${hw ? `<p class="card small">${WAITING()}</p>` : ''}${pick ? `<section class="card gdpick"><h2>${L(`ふしめ ${pick.k}！ どっちに する？`, `節目${pick.k}！ どちらにする？`)}</h2><div class="gdtwo"><button class="gdopt" data-act="take" ${canAsk ? '' : 'disabled'}>${goldPic(goldBar(pick.yen))}<b>${L('もらう', 'もらう')}</b><span>${yen(pick.yen)}</span><small>${L('いま おこづかいに する', '今、おこづかいにする')}</small></button><button class="gdopt boost" data-act="keep"><span class="gdhero">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + 1) })}</span><b>${L('ブーストする', 'ブーストする')}</b><span>${ICON.bolt}${lv} → ${lv + 1}</span><small>${L('げつまつまで ためる', '月末までためる')}</small></button></div><p class="small">${L(`どっちでも、${yen(pick.yen)}は きみの もの。ブーストした ぶんは、つぎの つきに まとめて もらえるよ。`, `どちらを選んでも、${yen(pick.yen)}は君のもの。ブーストした分は、次の月になったらまとめてもらえるよ。`)}</p></section>` : ''}
     ${x.cap ? `<section class="card gdboost"><h2>${L(`${kindName(ym)}`, `今月は「${kindName(ym)}」`)}</h2><div class="gdforms">${[0, 1, 2, 3, 4].map(n => `<figure class="${n === lv ? 'cur' : n > lv ? 'far' : ''}"><span>${heroFig(id, { ...h, boost: n })}</span><figcaption>${n ? `${ICON.bolt}${n}` : L('いつも', 'いつも')}${price(n) ? `<small>${yen(price(n))}</small>` : ''}</figcaption></figure>`).join('')}</div><p>${lv ? L(`いま ブースト ${lv}：${BOOST_FORM[lv - 1][0]}`, `今はブースト${lv}：${BOOST_FORM[lv - 1][1]}`) : L('いまは いつもの すがた。', '今はいつもの姿。')}</p><p class="small">${price(0) ? L('したの かずは、ハイレベルを 1つ クリアした ときの ごほうび。', '下の額は、ハイレベルを1つクリアした時のごほうび。') : ''}${L('つきが かわると、いつもの すがたに もどるよ。そだてた レベルや コインで かった ものは なくならないよ。', '月が替わると、いつもの姿にもどる。育てたレベルや、コインで買った強化はなくならないよ。')}</p></section>` : ''}
     ${back.length && lv < STEPS || coming ? `<section class="card gdback"><h2>${L('ゴールドを もどす', 'ゴールドをもどす')}</h2><p>${L('こんげつ もらった ゴールドを もどすと、ブーストが あがるよ。もどした ぶんは、つぎの つきに また もらえるよ。', '今月もらったゴールドをもどすと、ブーストが上がる。もどした分は、次の月になったらまたもらえるよ。')}</p>${coming ? `<p>${ASK.wait()}。</p>` : `<div class="btns">${back.map((_, n) => { const l = back.slice(0, n + 1), v = l.reduce((t, p) => t + p.yen, 0); return `<button class="btn" data-act="back1" data-n="${n + 1}">${yen(v)}${L('を もどす', 'をもどす')}　${ICON.bolt}＋${n + 1}</button>`; }).join('')}</div>`}</section>` : ''}
@@ -2999,8 +3032,8 @@ const lessonColor = les => les.s ? SUBJECTS[les.s] : { c: '#c2410c', soft: '#ffe
 const lessonTitle = les => les.u ? renderText(app.content.unit(les.u).title) : bonusName(les.b);
 /** 3回受けて合格できなかったテストの、残りの直し */
 const fixText = l => L(`あと ${l.length}もん なおしたら クリア！`, `あと${l.length}問直したら、クリア！`);
-/** 途中のレッスン。日付が変わったもの・終わったもの・前の形のものは使わない */
-function halfway() { const p = app.kid.today; return p?.les && p.date === today() && !p.ended && (p.i > 0 || p.steps[0]?.done > 0 || p.steps[0]?.card > 0) && p.steps.every(s => !s.unitId || app.content.unit(s.unitId)) ? p : null; }
+/** 途中のレッスン。日付が変わったもの・終わったもの・前の形のもの・その後に問題が新しくなった単元のものは使わない */
+function halfway() { const p = app.kid.today; return p?.les && p.date === today() && !p.ended && (p.i > 0 || p.steps[0]?.done > 0 || p.steps[0]?.card > 0) && p.steps.every(s => !s.unitId || (app.content.unit(s.unitId) && (s.asked || []).every(k => app.content.question(k)))) ? p : null; }
 /** 今日の目標の丸 */
 function goalDots(g) { return `<ol class="dots" aria-label="${L('きょうの もくひょう', '今日の目標')} ${g.n} / ${g.max}">${Array.from({ length: g.max }, (_, i) => `<li class="${i < g.n ? 'on' : ''}">${i < g.n ? ICON.check : i + 1}</li>`).join('')}${g.n > g.max ? `<li class="plus">＋${g.n - g.max}</li>` : ''}</ol>`; }
 const coinFull = () => (app.kid.days[today()]?.coins || 0) >= app.kid.settings.coinCap;
@@ -3110,7 +3143,8 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
       <div class="foot">${test || high ? '' : `<button class="btn" data-hint>${q.type === 'kanji-write' ? `${ICON.play}${L('おてほん', 'お手本')}` : `${ICON.bulb}${L('ヒント', 'ヒント')}`}</button>`}${q.type === 'kanji-write' ? '' : `<button class="btn main" data-ok disabled>${q.type === 'free' ? L('だす', '出す') : L('こたえる', '答える')}</button>`}</div>`;
     const okB = $(stage, '[data-ok]'), hintB = $(stage, '[data-hint]'), hintBox = $(stage, '.hints');
     const syncHint = () => { if (hintB && q.type !== 'kanji-write') { hintB.disabled = over || hints >= (q.hints?.length || 0); } };
-    const reveal = h => { const b = x => x?.getBoundingClientRect(), top = (b(document.querySelector('.bar,.playbar,header'))?.bottom || 0) + 8, an = $(stage, '.ans'), dock = an && getComputedStyle(an).position === 'sticky' && getComputedStyle(an).bottom !== 'auto', low = (dock ? b(an) : b($(stage, '.foot')))?.top ?? innerHeight, y = b(h).top - top; scrollBy({ top: Math.min(y, Math.max(b(h).bottom, dock ? 0 : b(an)?.bottom || 0) - low + 8), behavior: 'smooth' }); }; // ヒントと答えのらんが、いっしょに見える所まで動かす
+    const pane = $(stage, 'section.ask'), more = () => pane.classList.toggle('more', pane.scrollHeight - pane.clientHeight - pane.scrollTop > 6); // 横向きの低い画面では、文の側だけが動く（style.css）
+    const reveal = h => { if (/auto|scroll/.test(getComputedStyle(pane).overflowY)) { pane.scrollTo({ top: h.offsetTop - pane.offsetTop, behavior: 'smooth' }); return; } const b = x => x?.getBoundingClientRect(), top = (b(document.querySelector('.bar,.playbar,header'))?.bottom || 0) + 8, an = $(stage, '.ans'), dock = an && getComputedStyle(an).position === 'sticky' && getComputedStyle(an).bottom !== 'auto', low = (dock ? b(an) : b($(stage, '.foot')))?.top ?? innerHeight, y = b(h).top - top; scrollBy({ top: Math.min(y, Math.max(b(h).bottom, dock ? 0 : b(an)?.bottom || 0) - low + 8), behavior: 'smooth' }); }; // ヒントと答えのらんが、いっしょに見える所まで動かす
     const addHint = () => { if (hints < (q.hints?.length || 0)) { hintBox.insertAdjacentHTML('beforeend', `<div class="hint">${ICON.bulb}<p>${renderText(q.hints[hints++])}</p></div>`); reveal(hintBox.lastElementChild); } syncHint(); };
     const submit = () => {
       if (over || !input) return;
@@ -3141,7 +3175,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
       };
       btns.forEach(b => { b.onclick = () => talk(b); }); const tm = setTimeout(() => talk(btns[0], true), 350); cleanups.push(() => clearTimeout(tm));
     }
-    if (memo) memoPad($(stage, '.memo'));
+    if (memo) memoPad($(stage, '.memo')); if (q.type === 'number') { pane.onscroll = more; const ro = new ResizeObserver(more); [pane, ...pane.children].forEach(x => ro.observe(x)); cleanups.push(() => ro.disconnect()); }
     scrollTo(0, 0);
 
     function finishTestQ(result, v) { done(q, s, result, trace(v)); play('tap'); next(); } // テストの間は、合っているかを音でも教えない
@@ -3272,7 +3306,7 @@ view('subject', (el, { s }) => {
   acts(el, { back: () => go('home'), unit: b => go('unit', { id: b.dataset.u }) }); el.querySelector('.cur')?.scrollIntoView({ block: 'center' });
 });
 view('unit', (el, { id }) => {
-  const kid = app.kid, u = app.content.unit(id), m = SUBJECTS[u.subject], st = peekUnit(kid, id), best = Math.max(-1, ...st.tests.map(t => t.score / t.total)), back = () => go('unit', { id });
+  const kid = app.kid, u = app.content.unit(id), m = SUBJECTS[u.subject], st = peekUnit(kid, u), best = Math.max(-1, ...st.tests.map(t => t.score / t.total)), back = () => go('unit', { id });
   el.innerHTML = `${top(renderText(u.title))}<div class="page narrow unitpage" style="--c:${m.c};--s:${m.soft}"><div class="center">${mascot(isFinished(kid, u) ? 'cheer' : 'smile', kid.color)}<p class="stars" aria-label="${L('むずかしさ', '難しさ')} ${st.level}">${[1, 2, 3].map(i => `<i class="${i <= st.level ? 'on' : ''}">★</i>`).join('')}</p><p>${L('いまの むずかしさ', '今の難しさ')}：${['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][st.level]}</p>${fixing(kid, u)?.length ? `<p class="fixl">${ICON.redo}${fixText(fixing(kid, u))}</p>` : ''}</div>
   <button class="btn big wide" data-act="lesson" ${u.lesson.length ? '' : 'disabled'}>${ICON.book}${L('せつめいを よむ', '説明を読む')}</button><button class="btn main big wide" data-act="drill" ${u.practice.length ? '' : 'disabled'}>${ICON.pen}${L('もんだいを とく', '問題を解く')}</button><button class="btn big wide" data-act="test" ${u.tests.length ? '' : 'disabled'}>${ICON.crown}${L('まとめテスト', 'まとめテスト')}${best >= 0 ? `<small>${L('さいこう', '最高')} ${Math.round(best * 100)}${L('てん', '点')}</small>` : ''}</button></div>`;
   acts(el, { back: () => go('subject', { s: u.subject }), lesson: () => go('play', { plan: freePlan({ kind: 'lesson', unitId: id, count: 1 }), back }), drill: () => go('play', { plan: freePlan({ kind: 'unit', unitId: id, count: low() ? 6 : 10 }), back }), test: () => go('play', { plan: freePlan({ kind: 'test', unitId: id, count: u.tests.length }), back }) });
@@ -3304,6 +3338,7 @@ const { app, view, go, L, acts, today } = mjs_ui_app_js;
 const { mascot, ICON, top } = mjs_ui_art_js;
 const { SUBJECTS } = mjs_core_content_js;
 const { renderText } = mjs_core_text_js;
+const { renewed } = mjs_core_progress_js;
 const { monthMap, nodes } = mjs_core_path_js;
 const { LESSON, fixText } = mjs_ui_play_js;
 const { fixing } = mjs_core_progress_js;
@@ -3315,6 +3350,8 @@ const fixLine = (kid, unit) => { const l = fixing(kid, unit); return l?.length ?
 /** 月の分に入る「ふくしゅう」。回数が多いので、小さい丸で出す */
 const revCard = r => `<section class="card msub mrev" style="--c:#c2410c;--s:#ffe9d9"><h2><span class="sic">${ICON.redo}</span>${L('ふくしゅう', '復習')}<small>${r.left ? L(`あと ${r.left}かい`, `あと${r.left}回`) : L('できた！', '完了！')}</small></h2><p class="small">${L('まちがえた もんだい、まえの たんげん、けいさん、かんじが でるよ。', 'まちがえた問題、前の単元、計算、漢字が出るよ。')}</p><ol class="rdots" role="img" aria-label="${r.n} / ${r.total}">${Array.from({ length: r.total }, (_, i) => `<li class="${i < r.n ? 'on' : ''}"></li>`).join('')}</ol>${r.left ? `<button class="btn wide" data-act="rev">${ICON.redo}${L('ふくしゅうを やる', '復習をやる')}</button>` : ''}</section>`;
 /** 前に開いた時より進んでいたら、「進んだ」音を鳴らす（この画面を開いている間だけ覚える） */
+/** 問題が新しくなって、1からやり直している単元 */
+const newLine = (kid, r) => r.left && renewed(kid, r.unit) ? `<p class="small newq">${L('もんだいが あたらしく なったよ', '問題が新しくなったよ')}</p>` : '';
 const was = {};
 view('map', el => {
   const kid = app.kid; goldCheck(kid); const thin = isNew(today()), m = monthMap(kid, app.content, today()), key = `${kid.id}.${m.month}`; if (m.n > (was[key] ?? m.n)) play('step', {}, .2); was[key] = m.n;
@@ -3322,7 +3359,7 @@ view('map', el => {
   el.innerHTML = `${top(`${m.month}${L('がつの マップ', '月のマップ')}`)}<div class="page maps"><section class="maphead"><div><h2>${m.left ? L(`こんげつは あと ${m.left}かい`, `今月はあと${m.left}回`) : L('こんげつの ぶん、ぜんぶ おわり！', '今月の分、全部終わり！')}</h2><span class="track" role="progressbar" aria-valuenow="${m.n}" aria-valuemax="${m.total}" aria-label="${L('こんげつの すすみぐあい', '今月の進み具合')}"><i style="width:${m.total ? m.n / m.total * 100 : 100}%"></i></span><p class="small">${m.left ? L(`${m.total}かいの うち ${m.n}かい おわったよ。`, `${m.total}回のうち${m.n}回終わった。`) : L('ここからは ボーナス。にがてな もんだいや けいさんが でるよ。', 'ここからはボーナス。苦手の復習や計算、漢字が出るよ。')}</p></div>${mascot(m.left ? 'smile' : 'cheer', kid.color)}</section>
     ${highCard(kid)}${m.left || m.rest?.length || m.restRev ? '' : `<button class="btn ${thin ? '' : 'main '}big wide" data-act="bonus">${ICON.gift}${L('ボーナスを やる', 'ボーナスをやる')}</button>`}
     <ul class="legend">${['learn', 'drill', ...(thin ? [] : ['challenge']), 'test'].map(k => `<li><span>${LESSON[k][1]}</span>${LESSON[k][0]}</li>`).join('')}</ul><p class="small">${thin ? L('いろの ついた まるを おすと はじまるよ。「まなぶ」が おわると、「れんしゅう」が ひらくよ。', '色のついた丸を押すと始まるよ。「まなぶ」が終わると、「れんしゅう」が開くよ。') : L('いろの ついた まるを おすと はじまるよ。「まなぶ」が おわると、「れんしゅう」と「ちょうせん」が ひらくよ。', '色のついた丸を押すと始まるよ。「まなぶ」が終わると、「れんしゅう」と「ちょうせん」が開くよ。')}</p>
-    <div class="mapgrid">${m.subs.map(({ s, rows, left }) => { const c = SUBJECTS[s]; return `<section class="card msub" style="--c:${c.c};--s:${c.soft}"><h2><span class="sic">${c.i}</span>${L(c.g, c.n)}<small>${left ? L(`あと ${left}かい`, `あと${left}回`) : L('できた！', '完了！')}</small></h2>${rows.map(r => `<div class="munit"><h3>${renderText(r.unit.title)}</h3>${fixLine(kid, r.unit)}<ol class="mpath">${nodes(kid, r, today()).map(x => node(x, r.unit)).join('')}</ol></div>`).join('')}</section>`; }).join('')}${m.rev?.total ? revCard(m.rev) : ''}</div>${m.rest?.length ? `<section class="card msub mrest"><h2>${L('まえの つきの のこり', '前の月の残り')}</h2><p class="small">${L('こんげつの ぶんが おわったら、つづきを やろう。', '今月の分が終わったら、続きをやろう。')}</p>${m.rest.map(r => `<div class="munit" style="--c:${SUBJECTS[r.unit.subject].c};--s:${SUBJECTS[r.unit.subject].soft}"><h3>${renderText(r.unit.title)}</h3>${fixLine(kid, r.unit)}<ol class="mpath">${nodes(kid, r, today()).map(x => node(x, r.unit)).join('')}</ol></div>`).join('')}</section>` : ''}</div>`;
+    <div class="mapgrid">${m.subs.map(({ s, rows, left }) => { const c = SUBJECTS[s]; return `<section class="card msub" style="--c:${c.c};--s:${c.soft}"><h2><span class="sic">${c.i}</span>${L(c.g, c.n)}<small>${left ? L(`あと ${left}かい`, `あと${left}回`) : L('できた！', '完了！')}</small></h2>${rows.map(r => `<div class="munit"><h3>${renderText(r.unit.title)}</h3>${newLine(kid, r)}${fixLine(kid, r.unit)}<ol class="mpath">${nodes(kid, r, today()).map(x => node(x, r.unit)).join('')}</ol></div>`).join('')}</section>`; }).join('')}${m.rev?.total ? revCard(m.rev) : ''}</div>${m.rest?.length ? `<section class="card msub mrest"><h2>${L('まえの つきの のこり', '前の月の残り')}</h2><p class="small">${L('こんげつの ぶんが おわったら、つづきを やろう。', '今月の分が終わったら、続きをやろう。')}</p>${m.rest.map(r => `<div class="munit" style="--c:${SUBJECTS[r.unit.subject].c};--s:${SUBJECTS[r.unit.subject].soft}"><h3>${renderText(r.unit.title)}</h3>${newLine(kid, r)}${fixLine(kid, r.unit)}<ol class="mpath">${nodes(kid, r, today()).map(x => node(x, r.unit)).join('')}</ol></div>`).join('')}</section>` : ''}</div>`;
   acts(el, { back: () => go('home'), go: b => go('play', { unit: b.dataset.u, kind: b.dataset.k }), bonus: () => go('play'), rev: () => go('play', { rev: true }), high: () => go('play', { high: true }), gold: () => go('gold') });
 });
 
@@ -3374,7 +3411,7 @@ const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
 const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { renderText, esc, plainText } = mjs_core_text_js;
 const { hashPin } = mjs_core_store_js;
-const { rate, weakUnits, dueKeys, isFinished, fixUnits, peekUnit } = mjs_core_progress_js;
+const { rate, weakUnits, dueKeys, isFinished, fixUnits, peekUnit, unitOf } = mjs_core_progress_js;
 const { nowSetting } = mjs_core_plan_js;
 const { activeUnit, goalState, monthMap } = mjs_core_path_js;
 const { addDays, entryForGrade, gradeOf, parseDay } = mjs_core_dates_js;
@@ -3443,7 +3480,7 @@ const RES = { ok: ['○', '1回で正解'], hint: ['△', 'ヒントや答え直
 const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '漢字練習', weak: '苦手の復習', high: 'ハイレベル' };
 const LES = { learn: 'まなぶ', drill: 'れんしゅう', challenge: 'ちょうせん', test: 'まとめテスト', bonus: 'ボーナス', high: 'ハイレベル', review: '復習' }, BONUS = { weak: '苦手の復習', calc: '計算', kanji: '漢字', more: '前の単元の問題' };
 /** 3回受けて合格できず、直しを待っている単元と問題 */
-const fixCard = kid => { const l = fixUnits(kid, app.content); return !l.length ? '' : `<div class="card fixc"><h2>直しを待っている単元（${l.length}）</h2><p class="small">まとめテストを3回受けて、8割に届かなかった単元です。下の問題を、別の日にヒントなしの1回で正解すると終わりになります。毎日のレッスンに少しずつ出ます。もう一度テストを受けて8割でも終わりです。</p>${l.map(({ unit, left }) => { const t = peekUnit(kid, unit.unitId).tests; return `<details><summary>${SUBJECTS[unit.subject].n}：${renderText(unit.title)}　<b>あと${left.length}問</b><small>（テスト${t.length}回・最高 ${Math.max(...t.map(x => x.score))}/${t.at(-1).total}）</small></summary><ul class="plain">${left.map(x => { const q = app.content.question(x.key); return `<li><div>${renderText(q?.prompt || x.key)}${x.n ? `<br><small>直しで${x.n}回まちがえた${x.n >= 2 ? '（説明とやさしい問題の後に出ます）' : ''}</small>` : ''}</div></li>`; }).join('')}</ul></details>`; }).join('')}</div>`; };
+const fixCard = kid => { const l = fixUnits(kid, app.content); return !l.length ? '' : `<div class="card fixc"><h2>直しを待っている単元（${l.length}）</h2><p class="small">まとめテストを3回受けて、8割に届かなかった単元です。下の問題を、別の日にヒントなしの1回で正解すると終わりになります。毎日のレッスンに少しずつ出ます。もう一度テストを受けて8割でも終わりです。</p>${l.map(({ unit, left }) => { const t = peekUnit(kid, unit).tests; return `<details><summary>${SUBJECTS[unit.subject].n}：${renderText(unit.title)}　<b>あと${left.length}問</b><small>（テスト${t.length}回・最高 ${Math.max(...t.map(x => x.score))}/${t.at(-1).total}）</small></summary><ul class="plain">${left.map(x => { const q = app.content.question(x.key); return `<li><div>${renderText(q?.prompt || x.key)}${x.n ? `<br><small>直しで${x.n}回まちがえた${x.n >= 2 ? '（説明とやさしい問題の後に出ます）' : ''}</small>` : ''}</div></li>`; }).join('')}</ul></details>`; }).join('')}</div>`; };
 /** 1回のレッスンの名前 */
 const lesName = l => `${LES[l.k]}：${l.u ? `${l.s ? SUBJECTS[l.s].n + '「' : '「'}${unitName(l.u)}」` : BONUS[l.b] || ''}`;
 /** その日にやった回数。目標のあとに続けた分も書く */
@@ -3516,9 +3553,9 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   } else if (tab === 'rate') {
     const m = rate(kid, last(30)), weak = weakUnits(kid, app.content).slice(0, 6), us = Object.entries(kid.units).filter(([, u]) => u.n).sort((a, b) => (b[1].last || '') < (a[1].last || '') ? -1 : 1);
     pane.innerHTML = `<div class="cols">${rankPane(kid, rep, g, T, weakUnits(kid, app.content))}<div class="card"><h2>教科ごと（30日。1回での正答率）</h2>${subjectsFor(g).map(x => { const v = m.sub[x] || { n: 0, ok: 0 }; return `<div class="prow"><span>${SUBJECTS[x].n}</span><span class="track"><i style="width:${v.n ? v.ok / v.n * 100 : 0}%;background:${SUBJECTS[x].c}"></i></span><b>${pct(v)}</b><small>${v.n}問</small></div>`; }).join('')}</div>
-      <div class="card"><h2>苦手な単元</h2>${weak.length ? `<ul class="plain">${weak.map(x => `<li><span>${SUBJECTS[x.unit.subject].n}：${renderText(x.unit.title)}</span><b>${Math.round(x.rate * 100)}%</b></li>`).join('')}</ul>` : '<p class="small">まだありません（5問以上やって、正答率75%より低い単元が出ます）。</p>'}<p class="small">まちがい直しを待っている問題：今日 ${dueKeys(kid, T).length}問、全部で ${Object.values(kid.q).filter(r => r.due).length}問。翌日に自動で出ます。</p></div>
+      <div class="card"><h2>苦手な単元</h2>${weak.length ? `<ul class="plain">${weak.map(x => `<li><span>${SUBJECTS[x.unit.subject].n}：${renderText(x.unit.title)}</span><b>${Math.round(x.rate * 100)}%</b></li>`).join('')}</ul>` : '<p class="small">まだありません（5問以上やって、正答率75%より低い単元が出ます）。</p>'}<p class="small">まちがい直しを待っている問題：今日 ${dueKeys(kid, T).filter(k => app.content.question(k)).length}問、全部で ${Object.entries(kid.q).filter(([k, r]) => r.due && app.content.question(k)).length}問。翌日に自動で出ます。</p></div>
       ${fixCard(kid)}<div class="card"><h2>今の単元</h2><ul class="plain">${subjectsFor(g).map(x => { const u = activeUnit(kid, app.content, x, T); return `<li><span>${SUBJECTS[x].n}：${u ? renderText(u.title) : '準備中'}</span></li>`; }).join('')}</ul></div>
-      <div class="card"><h2>単元ごと（やった順）</h2>${us.length ? `<ul class="plain">${us.map(([uid, u]) => { const c = app.content.unit(uid), t = u.tests.reduce((a, t) => t.total && t.score / t.total > (a ? a.score / a.total : -1) ? t : a, null); return `<li><div>${c ? SUBJECTS[c.subject].n + '：' : ''}${unitName(uid)}<br><small>${u.n}問・今の難しさ ${['', '基本', '標準', '応用'][u.level]}${t ? `・テスト最高 ${t.score}/${t.total}` : ''}${c && isFinished(kid, c) ? '・終わった' : ''}</small></div><b>${pct(u)}</b></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div></div>`;
+      <div class="card"><h2>単元ごと（やった順）</h2>${us.length ? `<ul class="plain">${us.map(([key, u]) => { const [uid, ver] = unitOf(key), c = app.content.unit(uid), old = c && ver < (c.version || 1), t = u.tests.reduce((a, t) => t.total && t.score / t.total > (a ? a.score / a.total : -1) ? t : a, null); return `<li><div>${c ? SUBJECTS[c.subject].n + '：' : ''}${unitName(uid)}${old ? '<small>（前の問題）</small>' : ''}<br><small>${u.n}問・今の難しさ ${['', '基本', '標準', '応用'][u.level]}${t ? `・テスト最高 ${t.score}/${t.total}` : ''}${c && !old && isFinished(kid, c) ? '・終わった' : ''}</small></div><b>${pct(u)}</b></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div></div>`;
   } else if (tab === 'gold') pane.innerHTML = goldPane(kid);
   else if (tab === 'free') {
     const seen = rep.free.filter(e => rep.marks.has(e.id)).slice(0, 40);
