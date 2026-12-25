@@ -1874,70 +1874,6 @@ function kanjiOk(m) { return m.order === 0 && m.reverse === 0 && m.shape <= (m.t
 
 return { parsePath, pathLength, resample, prepare, judgeStroke, directionWord, driftOf, kanjiOk };
 })();
-const mjs_core_grade_js = (() => {
-// 採点。画面から切りはなしてあるので試験しやすい。
-const { parseNum, eq } = mjs_core_number_js;
-const { kanjiOk } = mjs_core_strokes_js;
-
-const TYPES = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'kanji-write', 'listen', 'free'];
-const asList = v => Array.isArray(v) ? v : [v];
-const choiceText = c => typeof c === 'string' ? c : (c.text ?? '');
-const kanaNorm = s => toHalfKeepBar(s).replace(/\s+/g, ' ').trim();
-function toHalfKeepBar(s) { return String(s).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').replace(/[’‘]/g, "'"); }
-const sameKana = (a, b, strict) => { const x = kanaNorm(a), y = kanaNorm(b); return strict ? x === y : x.toLowerCase() === y.toLowerCase(); };
-
-function numbers(want, r, anyForm) {
-  if (!Array.isArray(r) || r.length !== want.length) return { ok: false };
-  let reduce = false;
-  for (let i = 0; i < want.length; i++) {
-    const a = parseNum(r[i]), b = parseNum(want[i]);
-    if (!eq(a, b)) return { ok: false };
-    if (a.raw && !anyForm && (a.raw.d !== a.d && !(a.raw.d === 1) || (a.raw.w && a.raw.n >= a.raw.d))) reduce = true;
-  }
-  return reduce ? { ok: false, note: 'reduce' } : { ok: true };
-}
-/**
- * response の形: number=文字の配列 / choice・listen=番号 / multi=番号の配列 / order=文字の配列
- *   match=左の順に、えらんだ右の番号 / kana=文字 / kanji-write=[{total,order,reverse,shape}] / free=文字
- * 返り値: ok（true/false/null は親が見る） note: 'reduce' は「値は合っているが約分がまだ」
- */
-function gradeAnswer(q, r) {
-  switch (q.type) {
-    case 'number': { // accept は、場面に合う別の式（3＋4＝7 に対する 4＋3＝7）。1組ずつ比べ、答えを混ぜない
-      const rs = [asList(q.answer), ...(q.accept || [])].map(want => numbers(want, r, q.anyForm)); return rs.find(x => x.ok) || rs.find(x => x.note) || { ok: false };
-    }
-    case 'choice': case 'listen': return { ok: r === q.answer };
-    case 'multi': { const a = [...r].sort().join(), b = [...q.answer].sort().join(); return { ok: a === b }; }
-    case 'order': return { ok: [q.items, ...(q.accept || [])].some(o => o.length === r.length && o.every((t, i) => t === r[i])) };
-    case 'match': return { ok: q.pairs.every((p, i) => r[i] != null && choiceText(q.pairs[r[i]][1]) === choiceText(p[1])) };
-    case 'kana': return { ok: [q.answer, ...(q.accept || [])].some(a => sameKana(a, r, q.strictCase)) };
-    case 'kanji-write': return { ok: r.length === [...q.kanji].length && r.every(kanjiOk) };
-    case 'free': return { ok: null };
-  }
-  throw new Error('知らない type: ' + q.type);
-}
-/** 正解を文で見せる時の文字（文の書き方の記号入り） */
-function answerText(q) {
-  switch (q.type) {
-    case 'number': { const u = asList(q.unit ?? ''); return asList(q.answer).map((a, i) => (/\//.test(a) ? `{${a}}` : a) + (u[i] || '')).join(' '); }
-    case 'choice': case 'listen': return choiceText(q.choices[q.answer]);
-    case 'multi': return q.answer.map(i => choiceText(q.choices[i])).join('、');
-    case 'order': return q.items.join(/^[\x20-\x7e]+$/.test(q.items.join('')) ? ' ' : ' → ');
-    case 'match': return q.pairs.map(p => `${choiceText(p[0])} — ${choiceText(p[1])}`).join('\n');
-    case 'kana': return q.answer;
-    case 'kanji-write': return q.kanji;
-    case 'free': return q.model;
-  }
-}
-/** 答え直しができる回数。二択などは、まちがえたらすぐ解説へ */
-function maxTries(q) {
-  if (q.type === 'choice' || q.type === 'listen') return Math.min(3, Math.max(1, q.choices.length - 1));
-  if (q.type === 'kanji-write' || q.type === 'free') return 1;
-  return 3;
-}
-
-return { TYPES, asList, choiceText, gradeAnswer, answerText, maxTries };
-})();
 const mjs_core_text_js = (() => {
 // 問題文の書き方（README の「文の書き方」）を HTML にする。
 //   {漢字|かんじ} ふりがな   {漢字|?} わざとふりがなを付けない（読みを問う時）
@@ -1971,6 +1907,76 @@ function plainText(src) {
 }
 
 return { esc, fracHtml, numHtml, renderText, plainText };
+})();
+const mjs_core_grade_js = (() => {
+// 採点。画面から切りはなしてあるので試験しやすい。
+const { parseNum, eq } = mjs_core_number_js;
+const { kanjiOk } = mjs_core_strokes_js;
+const { plainText } = mjs_core_text_js;
+
+const TYPES = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'kanji-write', 'listen', 'free'];
+const asList = v => Array.isArray(v) ? v : [v];
+const choiceText = c => typeof c === 'string' ? c : (c.text ?? '');
+const kanaNorm = s => toHalfKeepBar(s).replace(/\s+/g, ' ').trim();
+function toHalfKeepBar(s) { return String(s).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').replace(/[’‘]/g, "'"); }
+const sameKana = (a, b, strict) => { const x = kanaNorm(a), y = kanaNorm(b); return strict ? x === y : x.toLowerCase() === y.toLowerCase(); };
+
+/** 問題文が、答えの形を決めているか。'frac' 分数で・'dec' 小数で・'' 決めていない（両方の言葉がある時も）。「小数第1位まで」や「分数の分子は」は当たらない */
+function askedForm(prompt) {
+  const p = plainText(prompt), f = /分数(で|に(し|直|なお))|約分(しよう|しましょう|すると)/.test(p), d = /小数(で|に(し|直|なお))/.test(p); return f === d ? '' : f ? 'frac' : 'dec';
+}
+function numbers(want, r, anyForm, form = '') {
+  if (!Array.isArray(r) || r.length !== want.length) return { ok: false };
+  let reduce = false, shape = '';
+  for (let i = 0; i < want.length; i++) {
+    const a = parseNum(r[i]), b = parseNum(want[i]);
+    if (!eq(a, b)) return { ok: false };
+    if (!anyForm && (form === 'frac' && /\//.test(want[i]) && !a.raw || form === 'dec' && /\./.test(want[i]) && a.raw)) shape = form;
+    if (a.raw && !anyForm && (a.raw.d !== a.d && !(a.raw.d === 1) || (a.raw.w && a.raw.n >= a.raw.d))) reduce = true;
+  }
+  return shape ? { ok: false, note: shape } : reduce ? { ok: false, note: 'reduce' } : { ok: true };
+}
+/**
+ * response の形: number=文字の配列 / choice・listen=番号 / multi=番号の配列 / order=文字の配列
+ *   match=左の順に、えらんだ右の番号 / kana=文字 / kanji-write=[{total,order,reverse,shape}] / free=文字
+ * 返り値: ok（true/false/null は親が見る） note は「値は合っているが、形がちがう」。'reduce' 約分がまだ・'frac' 分数で書く・'dec' 小数で書く
+ */
+function gradeAnswer(q, r) {
+  switch (q.type) {
+    case 'number': { // accept は、場面に合う別の式（3＋4＝7 に対する 4＋3＝7）。1組ずつ比べ、答えを混ぜない
+      const rs = [asList(q.answer), ...(q.accept || [])].map(want => numbers(want, r, q.anyForm, askedForm(q.prompt))); return rs.find(x => x.ok) || rs.find(x => x.note) || { ok: false };
+    }
+    case 'choice': case 'listen': return { ok: r === q.answer };
+    case 'multi': { const a = [...r].sort().join(), b = [...q.answer].sort().join(); return { ok: a === b }; }
+    case 'order': return { ok: [q.items, ...(q.accept || [])].some(o => o.length === r.length && o.every((t, i) => t === r[i])) };
+    case 'match': return { ok: q.pairs.every((p, i) => r[i] != null && choiceText(q.pairs[r[i]][1]) === choiceText(p[1])) };
+    case 'kana': return { ok: [q.answer, ...(q.accept || [])].some(a => sameKana(a, r, q.strictCase)) };
+    case 'kanji-write': return { ok: r.length === [...q.kanji].length && r.every(kanjiOk) };
+    case 'free': return { ok: null };
+  }
+  throw new Error('知らない type: ' + q.type);
+}
+/** 正解を文で見せる時の文字（文の書き方の記号入り） */
+function answerText(q) {
+  switch (q.type) {
+    case 'number': { const u = asList(q.unit ?? ''); return asList(q.answer).map((a, i) => (/\//.test(a) ? `{${a}}` : a) + (u[i] || '')).join(' '); }
+    case 'choice': case 'listen': return choiceText(q.choices[q.answer]);
+    case 'multi': return q.answer.map(i => choiceText(q.choices[i])).join('、');
+    case 'order': return q.items.join(/^[\x20-\x7e]+$/.test(q.items.join('')) ? ' ' : ' → ');
+    case 'match': return q.pairs.map(p => `${choiceText(p[0])} — ${choiceText(p[1])}`).join('\n');
+    case 'kana': return q.answer;
+    case 'kanji-write': return q.kanji;
+    case 'free': return q.model;
+  }
+}
+/** 答え直しができる回数。二択などは、まちがえたらすぐ解説へ */
+function maxTries(q) {
+  if (q.type === 'choice' || q.type === 'listen') return Math.min(3, Math.max(1, q.choices.length - 1));
+  if (q.type === 'kanji-write' || q.type === 'free') return 1;
+  return 3;
+}
+
+return { TYPES, asList, choiceText, askedForm, gradeAnswer, answerText, maxTries };
 })();
 const mjs_ui_writer_js = (() => {
 // 指で書いて、1画ずつ書き順を見るます。
@@ -3151,7 +3157,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
       if (!input.ready()) { input.next?.(); return; }
       const v = input.value(), g = gradeAnswer(q, v);
       if (q.type === 'free') { over = true; input.show(true); return finishQ('ok', v, true); }
-      if (g.note === 'reduce') { hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！', 'おしい！ 大きさは合っているよ。もっと簡単な分数にできるかな？')}</p></div>`); hintBox.lastElementChild.scrollIntoView({ block: 'nearest' }); return; }
+      if (g.note) { hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！', 'おしい！ 大きさは合っているよ。')}${{ reduce: L('', 'もっと簡単な分数にできるかな？'), frac: L('ぶんすうで かこう。', '分数で書こう。'), dec: L('しょうすうで かこう。', '小数で書こう。') }[g.note]}</p></div>`); hintBox.lastElementChild.scrollIntoView({ block: 'nearest' }); return; }
       if (test) { over = true; return finishTestQ(g.ok ? 'ok' : 'ng', v); }
       if (g.ok) { over = true; input.show(true); return finishQ(tries === 0 && hints === 0 && !assisted ? 'ok' : 'hint', v); }
       tries++; streak = 0;
