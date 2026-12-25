@@ -1520,13 +1520,20 @@ const VOL = { home: .4, think: .16, battle: .34, boss: .38, party: .42 };
 /** 0 なし・1 小・2 ふつう */
 const LEVELS = [0, .45, 1];
 const FADE = 1.4;
-const st = { want: null, level: 1, held: false, now: null, turn: 0, got: new Map() };
-const bgmState = () => ({ want: st.want, playing: st.now?.name || null, level: st.level, held: st.held });
+/** 問題を解いている間の、バトルとボスの曲。始まりの画面より小さくして、考えるじゃまをしない */
+const SOFT = .55;
+/** 止めた所をおぼえ、次は続きから鳴らす曲。ほかは始めから */
+const KEEP = new Set(['think', 'battle', 'boss']);
+const st = { want: null, soft: false, pos: new Map(), level: 1, held: false, now: null, turn: 0, got: new Map() };
+const bgmState = () => ({ want: st.want, playing: st.now?.name || null, soft: st.soft, from: st.now?.off ?? null, level: st.level, held: st.held });
 const hasBgm = () => Object.keys(TRACKS).length > 0;
-const target = () => (st.held || !st.level || !TRACKS[st.want] ? null : st.want), gainOf = n => VOL[n] * LEVELS[st.level];
+const target = () => (st.held || !st.level || !TRACKS[st.want] ? null : st.want), gainOf = n => VOL[n] * LEVELS[st.level] * (st.soft && n !== 'think' ? SOFT : 1);
 /** 音量をなめらかに v へ。今の大きさから始めるので、途中で替わっても「ぷつっ」と鳴らない */
 function glide(g, v, sec) { const t = audio.ctx.currentTime, p = g.gain; const x = p.value; p.cancelScheduledValues(t); p.setValueAtTime(x, t); p.linearRampToValueAtTime(v, t + sec); }
-function drop(sec) { const o = st.now; st.now = null; if (!o) return; glide(o.g, 0, sec); o.s.stop(audio.ctx.currentTime + sec + .05); }
+function drop(sec) {
+  const o = st.now; st.now = null; if (!o) return; const { loopStart: a, loopEnd: b } = o.s, p = o.off + audio.ctx.currentTime - o.at; if (KEEP.has(o.name)) st.pos.set(o.name, p < b ? p : a + (p - a) % (b - a));
+  glide(o.g, 0, sec); o.s.stop(audio.ctx.currentTime + sec + .05);
+}
 /** 読んでいる途中の約束をしまうので、続けて呼ばれても1回しか取りに行かない */
 function load(name) {
   let p = st.got.get(name); st.got.delete(name);
@@ -1540,17 +1547,32 @@ async function sync(sec = FADE) {
   const name = target(), me = ++st.turn; if (st.now?.name === name) return st.now && glide(st.now.g, gainOf(name), .4);
   if (!name) return drop(sec); if (!audio.ctx || audio.ctx.state !== 'running') return; // 触る前は待つ。触った時に wake が呼ぶ
   let b; try { b = await load(name); } catch { if (me === st.turn) drop(sec); return; } if (me !== st.turn) return; // 読んでいる間に場面が替わった
-  drop(sec); const g = audio.ctx.createGain(), s = looped(audio.ctx, b, TRACKS[name]); g.gain.value = 0; s.connect(g).connect(audio.ctx.destination); s.start(); st.now = { name, g, s }; glide(g, gainOf(name), sec);
+  drop(sec); const g = audio.ctx.createGain(), s = looped(audio.ctx, b, TRACKS[name]), off = st.pos.get(name) || 0; g.gain.value = 0; s.connect(g).connect(audio.ctx.destination); s.start(0, off); st.now = { name, g, s, off, at: audio.ctx.currentTime }; glide(g, gainOf(name), sec);
 }
-/** 場面を替える。曲がない場面は、静かにする */
-function scene(name) { if (st.want === name) return; st.want = name; if (hasBgm()) sync(); }
+/** 場面を替える。曲がない場面は、静かにする。soft 小さめに、fresh 続きからでなく始めから */
+function scene(name, { soft = false, fresh = false } = {}) { if (fresh) st.pos.delete(name); if (st.want === name && st.soft === soft) return; st.want = name; st.soft = soft; if (hasBgm()) sync(); }
+/** 曲の割合をはかる時計（秒）。音の機械の時計なので、画面を閉じている間は進まない。試験では差しかえる */
+const clock = { now: () => audio.ctx ? audio.ctx.currentTime : performance.now() / 1000 };
+/** 1レッスンの中で、バトルの曲と考える曲を半々に近づける係。バトル→考える→バトルの順で、替わるのは2回まで。
+ *  edge(残りの問題の数) を問題の区切りで呼ぶ。残りの長さは、ここまでの1問の平均から見つもる。last() は最後の問題を答えた時。true なら考える曲 */
+function pacer() {
+  let phase = 0, at = clock.now(), was = null, main = 0, calm = 0, work = 0, n = 0;
+  const tick = left => { const now = clock.now(), d = st.held ? 0 : Math.min(300, Math.max(0, now - at)); at = now; if (phase === 1) calm += d; else main += d; if (was != null) { work += d; n += Math.max(0, was - left); } was = left; };
+  return {
+    edge(left) {
+      tick(left); if (left <= 0) return phase === 1; const one = (25 + work) / (1 + n), half = (main + calm + left * one) / 2, tail = one * (left + n >= 5 ? 1.2 : .2); // 終わりにバトルへもどる分
+      if (!phase && main + one / 2 >= half - tail) phase = 1; else if (phase === 1 && main + (left - .5) * one <= half) phase = 2; return phase === 1;
+    },
+    last() { tick(0); if (phase === 1) phase = 2; return false; },
+  };
+}
 function bgmLevel(n) { st.level = LEVELS[n] == null ? 1 : n; if (hasBgm()) { if (st.level) wake(); else sync(.3); } }
 /** 聞き取りの問題の間は止める */
 function hold(on) { if (st.held === !!on) return; st.held = !!on; if (hasBgm()) sync(on ? .15 : FADE); }
 /** 触った時に呼ぶ。止まっていた音の機械が動いたら、今の場面の曲を始める */
 function wake() { const need = audio.sfx || (st.level && hasBgm()); if (!need) return; const c = unlock(); if (!c || !hasBgm()) return; if (c.state === 'running') { if (!st.now) sync(); } else c.resume()?.then?.(() => { if (!st.now) sync(); }, () => {}); }
 
-return { TRACKS, VOL, LEVELS, FADE, bgmState, hasBgm, looped, scene, bgmLevel, hold, wake };
+return { TRACKS, VOL, LEVELS, FADE, SOFT, bgmState, hasBgm, looped, scene, clock, pacer, bgmLevel, hold, wake };
 })();
 const mjs_ui_transport_js = (() => {
 // 同期の相手とのやりとり。受け口は1つの URL で、POST の本文（JSON の文字）だけを使う。合言葉は URL に入れず本文に入れる。
@@ -2950,7 +2972,7 @@ const { app, store, save, emit, view, go, L, low, $, acts, modal, loadStrokes, t
 const { mascot, ICON, coin } = mjs_ui_art_js;
 const { say, hush } = mjs_ui_sound_js;
 const { play } = mjs_ui_sfx_js;
-const { scene, hold } = mjs_ui_bgm_js;
+const { scene, hold, pacer } = mjs_ui_bgm_js;
 const { makeInput } = mjs_ui_inputs_js;
 const { renderText, plainText } = mjs_core_text_js;
 const { gradeAnswer, answerText, maxTries, choiceText } = mjs_core_grade_js;
@@ -3012,8 +3034,12 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   acts(el, { quit: async () => { if (await modal(`${mascot('think', kid.color)}<h2>${L('ここで やめる？', 'ここでやめる？')}</h2><p>${plan.free ? L('といた ところまで のこるよ。', '解いたところまで残ります。') : L('つづきから また できるよ。', '続きからまたできます。')}</p>`, [{ t: L('つづける', '続ける'), v: false, cls: 'main' }, { t: L('やめる', 'やめる'), v: true }])) onExit(); } });
 
   const step = () => plan.steps[plan.i]; let streak = 0; // このレッスンで続けて正解した数（音が少しずつ上がる）
-  /** 始まりの場面の音と曲。まとめテストはボス */
-  const enter = () => { scene(isTest ? 'boss' : 'battle'); if (show || (plan.race && fx())) play(isTest || plan.race ? 'boss' : 'hero', { id: lead }, .15); };
+  /** 曲。始まりはバトル（ボスの時はボス）、中ほどは考える曲、終わりにもどる。まとめテストの問題は、ずっと考える曲 */
+  const pace = pacer(), tune = isTest || plan.race ? 'boss' : 'battle'; let opened = false;
+  const left = () => plan.steps.slice(plan.i).reduce((t, s) => t + (s.kind === 'lesson' ? Math.max(0, (app.content.unit(s.unitId)?.lesson.length || 0) - (s.card || 0)) * .8 : Math.max(0, s.count - s.asked.length)), 0);
+  const music = () => scene(pace.edge(left()) || isTest ? 'think' : tune, { soft: true });
+  /** 始まりの場面の音と曲 */
+  const enter = () => { if (!opened) scene(tune, { fresh: true }); opened = true; if (show || (plan.race && fx())) play(isTest || plan.race ? 'boss' : 'hero', { id: lead }, .15); };
   /** 終わりの音。たおす音・RP・ランクアップ・進化を、重ならないように順に */
   const outro = r => {
     scene('party'); play('done'); if (show && !isTest) play('beat', {}, .25); let t = 1.7; if (evoNews()) { play('boost', { level: 2 }, t); t += 1.3; }
@@ -3040,7 +3066,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     s.done = s.count; plan.i++; save(); intro();
   }
   function next() {
-    clean(); bar(); const s = step(); hold(false); if (!s) return finish(); scene('think');
+    clean(); bar(); const s = step(); if (s) music(); hold(false); if (!s) return finish(); opened = true;
     if (s.kind === 'lesson') return lesson(s);
     if (s.asked.length >= s.count) return endStep();
     let key = s.keys ? s.keys[s.asked.length] : s.kind === 'test' ? app.content.unit(s.unitId).tests[s.asked.length]?.key : pickNext(kid, app.content.unit(s.unitId), s.asked, lastQ, s.want);
@@ -3121,7 +3147,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     function finishTestQ(result, v) { done(q, s, result, trace(v)); play('tap'); next(); } // テストの間は、合っているかを音でも教えない
     function finishQ(result, v, isFree = false) {
       if (isFree && test) { done(q, s, 'ok', { ...trace(v), free: true }); return next(); }
-      const before = mist(), out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng', id = heroFor(q.subject, s.kind); $(stage, '.foot').remove(); streak = result === 'ok' ? streak + 1 : 0; if (good) play('ok', { n: Math.max(1, streak) }); else play('ng'); if (show) play(good ? 'hit' : 'guard', { id }, good ? .1 : .3);
+      const before = mist(), out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng', id = heroFor(q.subject, s.kind); $(stage, '.foot').remove(); streak = result === 'ok' ? streak + 1 : 0; if (!test && left() <= 0) { pace.last(); scene(tune, { soft: !good }); } if (good) play('ok', { n: Math.max(1, streak) }); else play('ng'); if (show) play(good ? 'hit' : 'guard', { id }, good ? .1 : .3);
       const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
       const ans = isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
       const sh = document.createElement('div'); sh.className = `sheet ${isFree || result === 'ok' ? 'ok' : result}`; sh.setAttribute('role', 'status');
