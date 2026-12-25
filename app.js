@@ -1886,9 +1886,12 @@ function numHtml(s) {
   const m = /^(?:(\d*)と)?(\d*)\/(\d*)$/.exec(s);
   return m ? `<span class="mixed">${esc(m[1] || '')}${fracHtml(m[2] || ' ', m[3] || ' ')}</span>` : esc(s);
 }
-function renderText(src) {
-  return esc(src ?? '').replace(/\{([^{}]*)\}/g, (all, t) => {
+/** quiet：ボタンの中に出す時。英語は、読み上げのボタンにせず、ふつうの文字にする（ボタンの中にボタンは入れられない） */
+function renderText(src, quiet) {
+  const s = esc(src ?? '');
+  return (quiet ? s.replace(/(\d)(?=[%円こ人回本枚倍年月日分秒gkcm度才頭台点])/g, '$1\u2060').replace(/([cmk]?m)×/g, '$1×\u200B') : s).replace(/\{([^{}]*)\}/g, (all, t) => { // quiet の数と単位は、行の終わりで離さない。長い「3cm×4cm×5cm」は × の後ろで折り返す
     if (t === '_') return '<span class="blank" aria-label="空らん"></span>';
+    if (t.startsWith('en:') && quiet) return `<span class="ent" lang="en">${t.slice(3)}</span>`;
     if (t.startsWith('en:')) return `<button type="button" class="en" data-say="${t.slice(3)}" lang="en">${t.slice(3)}</button>`;
     const k = t.indexOf('|');
     if (k > 0) {
@@ -2058,14 +2061,18 @@ return { makeWriter };
 const mjs_ui_inputs_js = (() => {
 // type ごとの答える所。どれも { ready(), value(), show(ok), reset() } を返す。
 const { asList, choiceText, sameChoice } = mjs_core_grade_js;
-const { renderText, numHtml, esc } = mjs_core_text_js;
+const { renderText, plainText, numHtml, esc } = mjs_core_text_js;
 const { L, low, app, $ } = mjs_ui_app_js;
 const { ICON } = mjs_ui_art_js;
 const { makeWriter } = mjs_ui_writer_js;
 
 const shuffle = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const mixed = (n, same) => { const base = Array.from({ length: n }, (_, i) => i); if (n < 2) return base; for (let k = 0; k < 20; k++) { const s = shuffle(base); if (!same(s)) return s; } return base.reverse(); };
-const face = c => typeof c === 'string' ? `<span class="tx">${renderText(c)}</span>` : `${c.svg ? `<span class="pic">${c.svg}</span>` : ''}${c.text ? `<span class="tx">${renderText(c.text)}</span>` : ''}`;
+const face = c => typeof c === 'string' ? `<span class="tx">${renderText(c, true)}</span>` : `${c.svg ? `<span class="pic${tinyText(c.svg, 90, 70) ? ' fine' : ''}">${c.svg}</span>` : ''}${c.text ? `<span class="tx">${renderText(c.text, true)}</span>` : ''}`;
+/** 絵を幅 w・高さ h に入れた時、中の一番小さい字が9ドットより小さくなるか */
+const tinyText = (svg, w, h = 1e4) => { const m = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/.exec(svg || ''); return !!m && /<text/.test(svg) && Math.min(16, ...[...svg.matchAll(/font-size="([\d.]+)/g)].map(x => +x[1])) * Math.min(w / m[1], h / m[2]) < 9; };
+/** 横に長い絵（表など）と、2列の小さいます（幅94くらい）では中の字が読めない絵。1列にして大きく出す */
+const wide = c => { const m = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/.exec(c.svg || ''); return !!m && (m[1] / m[2] > 1.7 || tinyText(c.svg, 94)); };
 
 function makeInput(q, el, ctx) { return (MAKERS[q.type])(q, el, ctx); }
 const MAKERS = { number, choice, listen: choice, multi, order, match, kana, 'kanji-write': kanji, free };
@@ -2080,7 +2087,9 @@ function number(q, el, ctx) {
   const eqn = n > 1 && /[＋+−－×÷＝=]/.test(unit.join('')); // 式。1行に入れる
   el.innerHTML = `<div class="ansrow${eqn ? ' eqn' : ''}">${vals.map((_, i) => `<button type="button" class="ansbox" data-b="${i}" aria-label="${L('こたえ', '答え')}${n > 1 ? i + 1 : ''}"></button><span class="unit">${renderText(unit[i] || '')}</span>`).join('')}</div>
     <div class="keys${fr ? ' fr' : ''}">${keys.map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? L('けす', '消す') : k === '/' ? '分数の線' : k}">${k === '⌫' ? ICON.del : k === '/' ? '<span class="frac"><span>□</span><span>□</span></span>' : k === 'と' ? '<small>帯分数</small>□と' : k}</button>` : '<span></span>').join('')}</div>`;
-  const draw = () => { el.querySelectorAll('.ansbox').forEach((b, i) => { b.innerHTML = vals[i] ? numHtml(vals[i]) : ''; b.classList.toggle('on', !lock && i === at); }); ctx.change(); };
+  // 長い数は、四角に1行で入る所まで文字を小さくする
+  const fit = () => el.querySelectorAll('.val').forEach(v => { v.style.fontSize = ''; const s = getComputedStyle(v.parentElement), room = v.parentElement.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), w = v.getBoundingClientRect().width; if (w > room && room > 0) v.style.fontSize = `${Math.floor(room / w * 98) / 100}em`; });
+  const draw = () => { el.querySelectorAll('.ansbox').forEach((b, i) => { b.innerHTML = vals[i] ? `<span class="val">${numHtml(vals[i])}</span>` : ''; if (eqn) b.style.flexGrow = Math.max(2, vals[i].length); b.classList.toggle('on', !lock && i === at); }); fit(); ctx.change(); };
   const press = k => {
     if (lock) return false; let v = vals[at];
     if (k === '⌫' || k === 'Backspace') v = v.slice(0, -1);
@@ -2092,15 +2101,17 @@ function number(q, el, ctx) {
     if (k !== 'Tab') vals[at] = v; draw(); return true;
   };
   el.onclick = e => { const b = e.target.closest('[data-b]'), k = e.target.closest('[data-k]'); if (lock) return; if (b) { at = +b.dataset.b; draw(); } if (k) press(k.dataset.k); };
-  keyboard(ctx, press); draw();
+  keyboard(ctx, press); draw(); const ro = new ResizeObserver(fit); ro.observe(el); ctx.cleanup(() => ro.disconnect());
   const okNum = v => /\d$/.test(v);
   return { ready: () => vals.every(okNum), value: () => vals, show(ok) { lock = true; draw(); el.classList.add('locked', ok ? 'is-ok' : 'is-ng'); }, reset() { vals.fill(''); at = 0; draw(); },
     next() { const i = vals.findIndex(v => !okNum(v)); if (i >= 0 && okNum(vals[at])) { at = i; draw(); return true; } return false; } };
 }
 function choice(q, el, ctx, many = false) {
   let picked = [], lock = false; const out = new Set(), ids = q.choices.map((_, i) => i), ord = q.shuffle === false ? ids : shuffle(ids);
-  const short = q.choices.every(c => c.svg || choiceText(c).replace(/\{([^|}]*)\|[^}]*\}/g, '$1').length <= 9);
-  el.innerHTML = `<div class="choices${short ? ' two' : ''}" role="group">${ord.map((i, k) => `<button type="button" data-i="${i}" aria-pressed="false" class="choice"><span class="mark">${many ? '' : ['ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク'][k]}</span>${face(q.choices[i])}</button>`).join('')}</div>`;
+  const big = q.choices.some(wide), short = !big && q.choices.every(c => c.svg || plainText(choiceText(c)).length <= 9);
+  el.innerHTML = `<div class="choices${short ? ' two' : ''}${big ? ' bigpic' : ''}" role="group">${ord.map((i, k) => `<button type="button" data-i="${i}" aria-pressed="false" class="choice${q.choices[i].svg && q.choices[i].text ? ' both' : ''}"><span class="mark">${many ? '' : ['ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク'][k]}</span>${face(q.choices[i])}</button>`).join('')}</div>`;
+  // 短い言葉（6文字まで）や、英語・数が、2列だと折れる時は1列にする
+  if (short) { const box = $(el, '.choices'), folds = t => { const h = t.offsetHeight; t.style.whiteSpace = 'nowrap'; const one = t.offsetHeight; t.style.whiteSpace = ''; return h > one * 1.3; }, fit = () => { box.classList.add('two'); if ([...box.querySelectorAll('.choice')].some(b => { const t = $(b, '.tx'), p = plainText(choiceText(q.choices[b.dataset.i])); return t && (p.length <= 6 || /[\x21-\x7e]{2}/.test(p)) && folds(t); })) box.classList.remove('two'); }; let was = 0; const ro = new ResizeObserver(() => { if (el.clientWidth !== was) { was = el.clientWidth; fit(); } }); ro.observe(el); ctx.cleanup(() => ro.disconnect()); fit(); }
   const draw = () => { el.querySelectorAll('.choice').forEach(b => { const i = +b.dataset.i; b.setAttribute('aria-pressed', picked.includes(i)); b.disabled = lock || out.has(i); }); ctx.change(); };
   const tap = i => { if (lock || out.has(i)) return; picked = many ? (picked.includes(i) ? picked.filter(x => x !== i) : [...picked, i]) : [i]; draw(); };
   el.onclick = e => { const b = e.target.closest('.choice'); if (b && !b.disabled) tap(+b.dataset.i); };
@@ -2115,8 +2126,8 @@ function order(q, el, ctx) {
   const en = q.items.every(t => /^[\x20-\x7e’]+$/.test(t));
   el.innerHTML = `<div class="slots${en ? ' line' : ''}" aria-label="${L('ならべた じゅんばん', 'ならべた順番')}"></div><div class="chips"></div><p class="small">${L('じゅんばんに おしてね。もういちど おすと もどるよ。', '順番に押そう。もう一度押すともどるよ。')}</p>`;
   const draw = () => {
-    $(el, '.slots').innerHTML = q.items.map((_, i) => put[i] != null ? `<button type="button" class="chip" data-p="${i}">${en ? '' : `<em>${i + 1}</em>`}${renderText(q.items[put[i]])}</button>` : `<span class="slot">${en ? '' : `<em>${i + 1}</em>`}</span>`).join('');
-    $(el, '.chips').innerHTML = src.map(i => `<button type="button" class="chip" data-s="${i}"${put.includes(i) || lock ? ' disabled' : ''}>${renderText(q.items[i])}</button>`).join(''); ctx.change();
+    $(el, '.slots').innerHTML = q.items.map((_, i) => put[i] != null ? `<button type="button" class="chip" data-p="${i}">${en ? '' : `<em>${i + 1}</em>`}${renderText(q.items[put[i]], true)}</button>` : `<span class="slot">${en ? '' : `<em>${i + 1}</em>`}</span>`).join('');
+    $(el, '.chips').innerHTML = src.map(i => `<button type="button" class="chip" data-s="${i}"${put.includes(i) || lock ? ' disabled' : ''}>${renderText(q.items[i], true)}</button>`).join(''); ctx.change();
   };
   el.onclick = e => { if (lock) return; const p = e.target.closest('[data-p]'), s = e.target.closest('[data-s]'); if (p) put.splice(+p.dataset.p, 1); else if (s && !s.disabled) put.push(+s.dataset.s); else return; draw(); };
   keyboard(ctx, k => k === 'Enter' && !/BUTTON/.test(document.activeElement?.tagName) ? (ctx.submit(), true) : false); draw();
@@ -2169,6 +2180,9 @@ function kanji(q, el, ctx) {
   const say = (t, k = '') => { const m = $(el, '.msg'); m.className = 'msg ' + k; m.firstElementChild.textContent = t; };
   const w = makeWriter($(el, '.wr'), [...q.kanji], app.strokes, { mode, test: q.test, say, onDone(r) { res = r; ctx.change(); ctx.submit(); } });
   say(mode === 'trace' ? L('あかい まるから かきはじめよう。', '赤い丸から書き始めよう。') : L('おてほんを みないで かいてみよう。', 'お手本を見ないで書いてみよう。')); ctx.cleanup(() => w.stop());
+  // ますの全部が、下のボタンの上に入る大きさにする（問題文が長い時や、低い画面）
+  const wr = $(el, '.padwrap'), ask = el.closest('.q')?.querySelector('section.ask'), foot = document.querySelector('.foot'), fit = () => { const free = innerHeight - foot.offsetHeight - (wr.getBoundingClientRect().top + scrollY) - 6; wr.style.maxWidth = `${Math.max(180, Math.floor(free))}px`; };
+  if (ask && foot) { const ro = new ResizeObserver(fit); ro.observe(ask); ro.observe(foot); addEventListener('resize', fit); ctx.cleanup(() => { ro.disconnect(); removeEventListener('resize', fit); }); fit(); }
   return { auto: true, demo: () => { if (!res) { ctx.assisted(mode === 'write'); w.demo(); } }, ready: () => !!res, value: () => res, show() {}, reset() {} };
 }
 function free(q, el, ctx) {
@@ -2177,7 +2191,7 @@ function free(q, el, ctx) {
   return { ready: () => t.value.trim().length >= (q.min || 2), value: () => t.value.trim(), reset() {}, show() { t.readOnly = true; } };
 }
 
-return { makeInput };
+return { tinyText, makeInput };
 })();
 const mjs_core_path_js = (() => {
 // 短いレッスンの道すじ：単元を「まなぶ・れんしゅう・ちょうせん・まとめテスト」に分け、今月の分、次の1回、1日の目標を決める。
@@ -3016,7 +3030,7 @@ const { mascot, ICON, coin } = mjs_ui_art_js;
 const { say, hush } = mjs_ui_sound_js;
 const { play } = mjs_ui_sfx_js;
 const { scene, hold, pacer } = mjs_ui_bgm_js;
-const { makeInput } = mjs_ui_inputs_js;
+const { makeInput, tinyText } = mjs_ui_inputs_js;
 const { renderText, plainText } = mjs_core_text_js;
 const { gradeAnswer, answerText, maxTries, choiceText, choiceName } = mjs_core_grade_js;
 const { TEST_PASS, fixing, fixUnits, isFinished } = mjs_core_progress_js;
@@ -3146,7 +3160,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     const c = SUBJECTS[q.subject], memo = q.subject === 'sansu' && q.type === 'number', high = s.kind === 'high', max = high ? Math.min(s.redo ? 1 : 2, maxTries(q)) : maxTries(q);
     stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${['review', 'calc', 'kanji', 'weak'].includes(s.kind) && (les || s.kind === 'review') ? stepName(s) : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span></div>
       ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2>${q.passage.svg ? `<div class="scene" aria-hidden="true">${q.passage.svg}</div>` : ''}<div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
-      <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig">${q.svg}</div>` : ''}
+      <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig${tinyText(q.svg, 311, 160) ? ' fine' : ''}">${q.svg}</div>` : ''}
       ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('ふつう', 'ふつう')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="novoice" role="status">${L('おとを きくと、こたえを えらべるよ。', '音を聞くと、答えを選べます。')}</p>` : ''}
       <div class="hints" aria-live="polite"></div>${memo ? `<details class="memo"><summary>${ICON.pen}${L('けいさんメモ', '計算メモ')}</summary><canvas></canvas><button type="button" class="btn" data-wipe>${L('ぜんぶ けす', '全部消す')}</button></details>` : ''}</section>
       <section class="ans"><div class="input"></div></section></div>
