@@ -1521,8 +1521,10 @@ function cue(c, m, name, opt = {}, t = c.currentTime) { const g = c.createGain()
 
 /* ---- 鳴らす ---- */
 const Ctx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+/** iPhone・iPad は、そのままだとマナーモードで音が消える。音を使う時だけ「曲を聞くアプリ」と同じあつかいにする（ほかのアプリの音楽は止まる）。この機能がない端末では何もしない */
+function manner(on) { try { const s = globalThis.navigator?.audioSession, t = on ? 'playback' : 'auto'; if (s && s.type !== t) s.type = t; } catch { /* 変えられない端末では、そのまま */ } }
 /** 触った時に、音の機械を起こす。止まっていたら動かす（電話や別のアプリの後も） */
-function unlock() { try { if (!audio.ctx) { audio.ctx = new (Ctx())(); audio.out = mixer(audio.ctx); } if (audio.ctx.state !== 'running' && !globalThis.document?.hidden) audio.ctx.resume()?.catch?.(() => {}); return audio.ctx; } catch { return null; } }
+function unlock() { try { manner(true); if (!audio.ctx) { audio.ctx = new (Ctx())(); audio.out = mixer(audio.ctx); } if (audio.ctx.state !== 'running' && !globalThis.document?.hidden) audio.ctx.resume()?.catch?.(() => {}); return audio.ctx; } catch { return null; } }
 const lastAt = {};
 function play(name, opt = {}, after = 0) {
   if (!audio.sfx || !CUE[name]) return; audio.seen?.(name, opt, after); const c = unlock(); if (!c) return;
@@ -1533,7 +1535,7 @@ function play(name, opt = {}, after = 0) {
 /** 画面を閉じたら止め、もどったら動かす */
 function sleep(on) { if (audio.ctx) (on ? audio.ctx.suspend() : audio.ctx.resume())?.catch?.(() => {}); }
 
-return { audio, NAMES, mixer, cue, unlock, play, sleep };
+return { audio, NAMES, mixer, cue, manner, unlock, play, sleep };
 })();
 const mjs_ui_bgm_js = (() => {
 // BGM。曲は app/bgm/（tools/bgm.mjs が元の曲から作る）。TRACKS に書いた曲だけが鳴る。書いていない場面は、何も鳴らさず、読みこみもしない。
@@ -1639,7 +1641,7 @@ const { poolInfo, poolFor, poolEvent, HOME } = mjs_core_pool_js;
 const { makeContent } = mjs_core_content_js;
 const { dayKey, gradeOf } = mjs_core_dates_js;
 const { soundState, hush } = mjs_ui_sound_js;
-const { audio, play: sfx } = mjs_ui_sfx_js;
+const { audio, manner, play: sfx } = mjs_ui_sfx_js;
 const { scene, bgmLevel, hasBgm, hold } = mjs_ui_bgm_js;
 const { makeTransport } = mjs_ui_transport_js;
 
@@ -1725,7 +1727,7 @@ async function loadKid(kid) {
 /* ---- 音（この端末だけの決まり。ほかの端末には送らない） ---- */
 /** 効果音は出す、BGM は小（1）が始め。前の版で効果音を切っていた子は、切ったまま始める */
 const audioSet = kid => { const a = store.state.audio || {}; return { sfx: a.sfx ?? kid?.settings.sound !== false, bgm: a.bgm ?? 1 }; };
-function useAudio(kid = app.kid) { const a = audioSet(kid); soundState.on = audio.sfx = a.sfx; bgmLevel(a.bgm); }
+function useAudio(kid = app.kid) { const a = audioSet(kid); soundState.on = audio.sfx = a.sfx; bgmLevel(a.bgm); if (!a.sfx && !a.bgm) manner(false); }
 function setAudio(k, v) { store.state.audio = { ...store.state.audio, [k]: v }; save(); useAudio(); if (k === 'sfx' && v) sfx('ok'); }
 /** 音のボタンのならび。子の小さな画面と、親の「設定」で同じものを使う。曲がまだ無い時は BGM を出さない */
 const audioRows = (kid, soft = L) => { const a = audioSet(kid), row = (t, k, l) => `<div class="row"><span>${t}</span><div class="seg sm">${l.map(([v, x]) => `<button data-au="${k}" data-v="${v}" aria-pressed="${+a[k] === v}">${x}</button>`).join('')}</div></div>`; return `<div class="auset">${row(soft('こうかおん', '効果音'), 'sfx', [[1, soft('だす', '出す')], [0, soft('ださない', '出さない')]])}${hasBgm() ? row('BGM', 'bgm', [[0, soft('なし', 'なし')], [1, soft('ちいさい', '小')], [2, soft('ふつう', 'ふつう')]]) : ''}</div>`; };
