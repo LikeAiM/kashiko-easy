@@ -89,6 +89,7 @@ function addLow(a, b) { // さくらんぼ計算の言葉
   const big = Math.max(a, b), small = Math.min(a, b), need = 10 - big;
   if (big < 10 && a + b > 10) return { hints: [`${big}は あと いくつで 10に なるかな？`, `${small}を ${need}と ${small - need}に わけよう。`], explain: `${big}は あと ${need}で 10。${small}を ${need}と ${small - need}に わける。\n${big}＋${need}＝10、10と ${small - need}で ${a + b}。` };
   if (a + b <= 10) return { hints: [`${big}の つぎから、${small}かい かぞえて すすもう。`, `${big}こに ${small}こ ふえると いくつかな？`], explain: `${big}に ${small}を たすと ${a + b}。` };
+  if (a > 9 && b > 9 && a + b < 100 && a % 10 + b % 10 > 9) { const o = a % 10 + b % 10, x = Math.floor(a / 10), y = Math.floor(b / 10); return { hints: ['一のくらいから じゅんに たそう。', `一のくらいは ${a % 10}＋${b % 10}＝${o}。十のくらいに 1を くり上げるよ。`], explain: `一のくらいは ${a % 10}＋${b % 10}＝${o}。${o % 10}を かいて、1を くり上げる。\n十のくらいは 1＋${x}＋${y}＝${1 + x + y}。だから ${a + b}。` }; }
   return { hints: ['10の まとまりと ばらに わけて かんがえよう。', `${big}から ${small} ふえると いくつかな？`], explain: `${big}に ${small}を たすと ${a + b}。` };
 }
 function subLow(a, b) {
