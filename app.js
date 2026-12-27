@@ -980,6 +980,7 @@ return { HOME, HIGH_COIN, poolEvent, poolInfo, restOf, poolFor, poolLow, HIGH_MA
 const mjs_core_gold_js = (() => {
 // かしコインゴールドの決まり（1枚＝1円。お試しシーズン 2026年12月25日〜2027年3月と、本番 2027年4月〜2028年3月）。全部、記録（log.js）を当てはめた kid.gold から計算する。
 //   本番は 年間の金額 ÷ 12 ＝ 月の額。お試しは、入れた額を学習する日の数で月ごとに割る（12月は5日分）。金額はシーズンごとに別で、4月に本番の金額を入れるまでは出ない。月の分を4つの節目に分け、着くたびに「もらう」か「ブーストする（ためる）」を選ぶ。ためた分とまだもらっていない分は、月が替わるとまとめてもらえる
+//   その月のうちに着かなかった節目は、後から終えても出ない。次の月にもくりこさず、プールに残って親のものになる（2026-12-27）
 //   ハイレベルの分は、別のプールから出る（pool.js）。ここでは、決まった分（kid.pool）を月ごとに足すだけ
 //   大事な約束：①合計は「年間の金額＋プールに入れた合計」をこえない ②終えていない分・次の月の分は出ない ③前に見せた額は減らない ④金額は親が入れるまで 0 ⑤2026年12月25日より前は出さない
 //   ③のために：節目に着いたことは、その時の端末が記録に残す（reach。月・何番目・その時の月の額）。問題の数や設定が後で変わっても、着いた節目は消えない。どの端末でも、同じ記録からは同じ額になる
@@ -1041,7 +1042,7 @@ function goldAct(kid, e, day) {
   switch (e.act) {
     case 'ask': case 'back': g.asks.push({ id: e.id, t: e.act, yen: e.yen, items: e.items || { old: e.yen }, day, at: e.at }); return {};
     case 'gift': { const out = {}; gift(kid, e.ref, out); return out; }
-    case 'reach': { if (!inYear(e.ym) || e.ym > ymOf(day)) return { void: true }; const r = g.r[e.ym] ||= { s: {}, c: {} }; for (let k = 1; k <= e.s; k++) first(r.s, k, day); if (e.c) first(r.c, e.c, day); return {}; }
+    case 'reach': { if (!inYear(e.ym) || e.ym > ymOf(day) || (e.ym < ymOf(day) && !e.in)) return { void: true }; /* in は、その月のうちに着いていたのに、2台の記録がそろうのがおくれた分 */ const r = g.r[e.ym] ||= { s: {}, c: {} }; for (let k = 1; k <= e.s; k++) first(r.s, k, day); if (e.c) first(r.c, e.c, day); return {}; }
     case 'keep': if (ymOf(e.item) !== ymOf(day)) return { void: true }; first(g.keep, e.item, day); return {}; // ブーストは、その月のうちだけ
   }
   const d = g.dec[e.ref] ||= { ok: [], no: [], paid: [] }; if (!d[e.act].some(x => x.who === e.who)) d[e.act].push({ who: e.who, at: e.at, day, text: e.text }); return {}; // 端末の時計のずれで、申し込みより前の時刻になることもあるので、番号で残しておく
@@ -1062,6 +1063,7 @@ const agreed = a => a.st === 'ok' || a.st === 'paid';
  *   earned たまった分 / given 承認してわたした分（もどした分を引く） / wait 返事待ち / left 今もらえる分 / over わたしすぎ / level 今のブースト（0〜4）
  *   year 今のシーズンに入れた金額（tryYear はお試しの金額）
  *   two 今のシーズンの分（year）・お試しの分（trial）・ハイレベルの分（high）ごとの { earned たまった, given 承認した, paid もうわたした }
+ *   stay その月に終わらず、プールに残った分 { year 今のシーズン, trial お試し }
  *   now 今月 { ym, cap, s 着いた節目, parts, high, level } / months 月ごと / lump 月が終わってまとめてもらえる分の番号と額
  */
 function goldInfo(kid, today) {
@@ -1082,8 +1084,9 @@ function goldInfo(kid, today) {
   const rest = {}; for (const k of new Set([...Object.keys(value), ...Object.keys(got), ...Object.keys(held)])) { const v = (value[k] || 0) - (got[k] || 0) - (held[k] || 0); if (v) rest[k] = v; }
   const over = sum(Object.values(rest).filter(v => v < 0).map(v => -v)), lump = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v < 0 || k === 'old' || ymOf(k) < ym)), pool = sum(Object.values(lump)), open = now.parts.filter(p => p.st === 'open');
   const kind = f => { const t = o => sum(Object.entries(o).filter(([k]) => f(k)).map(([, v]) => v)); return { earned: t(value), given: t(got), paid: t(paid) }; }; // 年間の分とハイレベルの分は、封筒が別なので混ぜない
+  const stay = f => sum(list.filter(m => m.ym < ym && f(m.ym)).flatMap(m => m.parts).filter(p => p.st === 'lock').map(p => p.yen));
   const earned = sum(Object.values(value)), given = sum(Object.values(got)), wait = sum(Object.values(held));
-  return { on: isNew(today) && (now.cap > 0 || earned > 0 || asks.length > 0 || kid.pool?.put > 0), now, months: list, asks, earned, given, wait, old, over, lump, pool: Math.max(0, pool), left: Math.max(0, pool) + (pool >= 0 ? sum(open.map(p => p.yen)) : 0), level: now.level, room: Math.max(0, earned - given - wait), value, got, year: setsFor(kid, ym).at(-1)?.v || 0, tryYear: setsFor(kid, NEW_FROM).at(-1)?.v || 0, two: { year: kind(k => !k.endsWith('h') && tryKey(k) === ym < YEAR_FROM), trial: kind(k => !k.endsWith('h') && tryKey(k)), high: kind(k => k.endsWith('h')) } };
+  return { on: isNew(today) && (now.cap > 0 || earned > 0 || asks.length > 0 || kid.pool?.put > 0), now, months: list, asks, earned, given, wait, old, over, lump, pool: Math.max(0, pool), left: Math.max(0, pool) + (pool >= 0 ? sum(open.map(p => p.yen)) : 0), level: now.level, room: Math.max(0, earned - given - wait), value, got, stay: { year: stay(m => isTry(m) === isTry(ym)), trial: stay(isTry) }, year: setsFor(kid, ym).at(-1)?.v || 0, tryYear: setsFor(kid, NEW_FROM).at(-1)?.v || 0, two: { year: kind(k => !k.endsWith('h') && tryKey(k) === ym < YEAR_FROM), trial: kind(k => !k.endsWith('h') && tryKey(k)), high: kind(k => k.endsWith('h')) } };
 }
 const boostOf = (kid, today) => isNew(today) ? goldInfo(kid, today).level : 0;
 /** もどせる分：今月の節目のうち、承認されてもらった分だけ（ほかの月・返事待ち・もどす申し込み中のものは入らない） */
@@ -1165,7 +1168,7 @@ function okGold(e) {
   switch (e.act) {
     case 'ask': return count(e.yen, YEAR_MAX * 10) && e.yen > 0 && (e.items == null || okItems(e.items, e.yen));
     case 'back': return count(e.yen, YEAR_MAX) && e.yen > 0 && okItems(e.items, e.yen, true);
-    case 'reach': return /^20\d\d-(0[1-9]|1[0-2])$/.test(e.ym) && count(e.s, 4) && e.s > 0 && count(e.c, YEAR_MAX);
+    case 'reach': return /^20\d\d-(0[1-9]|1[0-2])$/.test(e.ym) && count(e.s, 4) && e.s > 0 && count(e.c, YEAR_MAX) && (e.in == null || e.in === 1);
     case 'keep': return typeof e.item === 'string' && /\.[1-4]$/.test(e.item) && ITEM.test(e.item);
     case 'gift': return short(e.ref, 80) && !!e.ref;
     default: return ['ok', 'no', 'paid'].includes(e.act) && typeof e.ref === 'string' && e.who in PARENTS && short(e.text, 80);
@@ -2289,7 +2292,7 @@ function reviewParts(kid, content, ym) {
 const reviewPart = (kid, content, ym, today) => reviewParts(kid, content, isTry(ym) && !isTry(today) ? TRY_MONTHS.at(-1) : today.slice(0, 7)).find(x => x.ym === ym) || { ym, total: 0, n: 0 };
 /** 月の分の後の「しあげのふくしゅう」：平日いっぱいまでうめる。月の「ふくしゅう」と前の月の足りない所をうめた、その先の回数で数える。節目（ゴールド）には数えない */
 function fillPart(kid, content, today, ps = null) { const ym = today.slice(0, 7), total = isNew(today) && content.months[gradeOf(kid, today)]?.[ym]?.fill || 0, n = Math.min(total, total ? (ps || reviewParts(kid, content, ym)).at(-1)?.more || 0 : 0); return { total, n, left: total - n }; }
-/** この学年の、シーズンの始めから先月までの、まだ終わっていない単元（今月の単元に入っているものは除く）。後から終えても、ゴールドはもらえる */
+/** この学年の、シーズンの始めから先月までの、まだ終わっていない単元（今月の単元に入っているものは除く）。後から終えても、ゴールドは出ない */
 function restRows(kid, content, today, now) {
   if (!isNew(today)) return []; const ym = today.slice(0, 7), school = `${schoolYear(today)}-04`, from = seasonFrom(ym) > school ? seasonFrom(ym) : school, out = new Map(), has = new Set(now.flatMap(s => s.rows).map(r => r.unit.unitId));
   for (let m = from; m < ym; m = addDays(m + '-28', 7).slice(0, 7)) for (const s of subjectsFor(gradeOf(kid, today))) for (const r of newRows(kid, content, s, m, today)) if (r.left && !has.has(r.unit.unitId)) out.set(r.unit.unitId, r);
@@ -2733,8 +2736,8 @@ const mjs_core_high_js = (() => {
 //   クリアの決まり：3問とも自分の力で正解。ヒントは出ない。答え直しは、3問の中で1回だけ。できなかった組は、別の日にまた挑戦できる
 //   組は問題の並びから決まるので、どの端末でも同じ番号になる。同じ組のごほうびは1回だけ（gold.js）
 const { learnt, unitDone, wrap, monthPart, fillPart } = mjs_core_path_js;
-const { shape, isNew, isTry, NEW_TO } = mjs_core_year_js;
-const { gradeOf } = mjs_core_dates_js;
+const { shape, isNew, isTry } = mjs_core_year_js;
+const { gradeOf, addDays } = mjs_core_dates_js;
 const { reached, capFor, goldMonths } = mjs_core_gold_js;
 
 const HIGH_N = 3, HIGH_KINDS = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'listen'];
@@ -2756,10 +2759,16 @@ function partStage(kid, content, ym, today) {
   }
   return { s, n, total, left: s < 4 && !fix ? Math.ceil(total * (s + 1) / 4) - n : 0, fix, redo };
 }
-/** 節目に着いたのに、まだ記録していないもの → 残す記録（reach）の一覧 */
-function newSteps(kid, content, today) {
-  if (!isNew(today) || today.slice(0, 7) > NEW_TO) return []; const out = [];
-  for (const ym of goldMonths(today.slice(0, 7))) { const old = reached(kid, ym, today); if (old >= 4) continue; const { s } = partStage(kid, content, ym, today); if (s > old) out.push({ act: 'reach', ym, s, c: capFor(kid, ym, today), old }); }
+/**
+ * 節目に着いたのに、まだ記録していないもの → 残す記録（reach）の一覧
+ * 過ぎた月は、その月の終わりの日までの記録で着いていた分だけ（2台の記録が後からそろった時）。asOf(日) は、その日までの記録だけを当てはめた子
+ */
+function newSteps(kid, content, today, asOf) {
+  if (!isNew(today)) return []; const out = [], now = today.slice(0, 7);
+  for (const ym of goldMonths(now)) { const old = reached(kid, ym, today); if (old >= 4) continue; let { s } = partStage(kid, content, ym, today); if (s <= old) continue;
+    if (ym < now) { const end = addDays(addDays(ym + '-28', 7).slice(0, 7) + '-01', -1); s = asOf ? partStage(asOf(end), content, ym, end).s : 0; if (s <= old) continue; }
+    out.push({ act: 'reach', ym, s, c: capFor(kid, ym, today), ...(ym < now ? { in: 1 } : {}), old });
+  }
   return out;
 }
 const tried = (kid, h, today) => h.keys.some(k => kid.q[k]?.last === today);
@@ -2784,7 +2793,7 @@ const { book, app, store, save, emit, emitPool, settle, view, go, L, acts, today
 const { ICON, top, pic, coin, mascot } = mjs_ui_art_js;
 const { heroFig, heroInfoNow } = mjs_ui_battle_js;
 const { esc } = mjs_core_text_js;
-const { PARENTS } = mjs_core_log_js;
+const { PARENTS, replay, dayOf } = mjs_core_log_js;
 const { goldInfo, goldSigns, goldAsks, stepYen, highPrice, canBack, askTrouble, monthCap, capFor, yearFor, boostOf, YEAR_MAX, STEPS, goldBar } = mjs_core_gold_js;
 const { restOf, poolLow, HIGH_MAX, POOL_MAX, HIGH_COIN, HIGH_STEPS } = mjs_core_pool_js;
 const { partStage, highOpen, highList, newSteps } = mjs_core_high_js;
@@ -2803,11 +2812,14 @@ const kindName = ym => { const k = boostKind(ym); return L(`${k.n} ブースト`
 
 /** この端末の前の記録のうち、一番後の時刻 */
 const lastAt = kid => book.log.events(kid.id).filter(e => e.dev === store.state.device).at(-1)?.at;
+/** その日までの記録だけを当てはめた子。記録がふえていなければ、前に作ったものを使う */
+const olds = new Map();
+function asOf(kid, day) { const l = book.log.events(kid.id).filter(e => dayOf(e) <= day), id = `${kid.id}.${day}`, o = olds.get(id); if (o?.n === l.length) return o.k; const k = replay(kid.id, l); olds.set(id, { n: l.length, k }); return k; }
 /** 節目に着いていたら、記録に残す（子の端末だけ）。返り値は、新しく着いた節目 [{ ym, k, yen }] */
 function goldCheck(kid) {
   const out = []; if (parentOnly) return out;
   for (const x of kid.pool?.got || []) if (!x.dup && x.want > 0 && !x.y && !kid.gold?.gift?.[x.ref]) emit(kid, 'gold', { act: 'gift', ref: x.ref }); // 決まる前にプールがなくなった時は、かわりにかしコイン
-  for (const { old, ...e } of newSteps(kid, app.content, today())) { emit(kid, 'gold', e); for (let k = old + 1; k <= e.s; k++) out.push({ ym: e.ym, k, yen: stepYen(e.c, k) }); }
+  for (const { old, ...e } of newSteps(kid, app.content, today(), d => asOf(kid, d))) { emit(kid, 'gold', e); for (let k = old + 1; k <= e.s; k++) out.push({ ym: e.ym, k, yen: stepYen(e.c, k) }); }
   return out;
 }
 /** クリアした分の額が決まるのを、少しだけ待つ（つないでいる時）。決まらなければ「確認中」のまま。後で決まったら、ホームに出る */
@@ -2880,7 +2892,7 @@ view('gold', el => {
   const row = i.asks.map(a => ({ ...a, S: a.t === 'back' ? BACK : ASK }));
   el.innerHTML = `${top(NAME)}<div class="page narrow gdpage" style="--bc:${k.c};--bs:${k.s}">
     ${i.pool ? `<section class="card gdpool"><div class="gdrow">${goldPic(goldBar(i.pool))}<div><p class="kicker">${L('まとめて もらえるよ', 'まとめてもらえるよ')}</p><p class="big2">${yen(i.pool)}</p></div></div><ul class="plain">${Object.entries(i.lump).map(([k, v]) => `<li><span>${v < 0 ? L('まえに おおく もらった ぶん', '前に多くもらった分') : itemName(k)}</span><b>${yen(v)}</b></li>`).join('')}</ul><button class="btn main wide" data-act="lump">${L('まとめて もらう', 'まとめてもらう')}</button></section>` : ''}
-    ${x.cap ? `<section class="card"><h2>${L(`${mon(ym)}の ゴールド`, `${mon(ym)}のゴールド`)}　<small>${L(`ぜんぶで ${yen(x.cap)}`, `全部で${yen(x.cap)}`)}</small></h2><ol class="gdsteps">${x.parts.map(p => `<li class="${p.st}"><i>${p.st === 'lock' ? p.k : p.st === 'keep' ? ICON.bolt : p.st === 'open' ? '！' : ICON.check}</i><b>${yen(p.yen)}</b><small>${PART[p.st]()}</small></li>`).join('')}</ol>${bar(p.n, p.total)}<p class="small">${next}</p>${p.redo ? `<p class="small">${L('もんだいが あたらしく なったよ。まえに やった ぶんも、ふしめに はいって いるよ。', '問題が新しくなった単元があるよ。前にやった分も、節目に入っているよ。')}</p>` : ''}</section>` : ''}
+    ${x.cap ? `<section class="card"><h2>${L(`${mon(ym)}の ゴールド`, `${mon(ym)}のゴールド`)}　<small>${L(`ぜんぶで ${yen(x.cap)}`, `全部で${yen(x.cap)}`)}</small></h2><ol class="gdsteps">${x.parts.map(p => `<li class="${p.st}"><i>${p.st === 'lock' ? p.k : p.st === 'keep' ? ICON.bolt : p.st === 'open' ? '！' : ICON.check}</i><b>${yen(p.yen)}</b><small>${PART[p.st]()}</small></li>`).join('')}</ol>${bar(p.n, p.total)}<p class="small">${next}</p>${x.s < STEPS ? `<p class="small">${L(`${mon(ym)}の うちに ついた ふしめの ぶんが もらえるよ。`, `${mon(ym)}のうちに着いた節目の分がもらえるよ。`)}</p>` : ''}${p.redo ? `<p class="small">${L('もんだいが あたらしく なったよ。まえに やった ぶんも、ふしめに はいって いるよ。', '問題が新しくなった単元があるよ。前にやった分も、節目に入っているよ。')}</p>` : ''}</section>` : ''}
     ${hw ? `<p class="card small">${WAITING()}</p>` : ''}${pick ? `<section class="card gdpick"><h2>${L(`ふしめ ${pick.k}！ どっちに する？`, `節目${pick.k}！ どちらにする？`)}</h2><div class="gdtwo"><button class="gdopt" data-act="take" ${canAsk ? '' : 'disabled'}>${goldPic(goldBar(pick.yen))}<b>${L('もらう', 'もらう')}</b><span>${yen(pick.yen)}</span><small>${L('いま おこづかいに する', '今、おこづかいにする')}</small></button><button class="gdopt boost" data-act="keep"><span class="gdhero">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + 1) })}</span><b>${L('ブーストする', 'ブーストする')}</b><span>${ICON.bolt}${lv} → ${lv + 1}</span><small>${L('げつまつまで ためる', '月末までためる')}</small></button></div><p class="small">${L(`どっちでも、${yen(pick.yen)}は きみの もの。ブーストした ぶんは、つぎの つきに まとめて もらえるよ。`, `どちらを選んでも、${yen(pick.yen)}は君のもの。ブーストした分は、次の月になったらまとめてもらえるよ。`)}</p></section>` : ''}
     ${x.cap ? `<section class="card gdboost"><h2>${L(`${kindName(ym)}`, `今月は「${kindName(ym)}」`)}</h2><div class="gdforms">${[0, 1, 2, 3, 4].map(n => `<figure class="${n === lv ? 'cur' : n > lv ? 'far' : ''}"><span>${heroFig(id, { ...h, boost: n })}</span><figcaption>${n ? `${ICON.bolt}${n}` : L('いつも', 'いつも')}${price(n) ? `<small>${yen(price(n))}</small>` : ''}</figcaption></figure>`).join('')}</div><p>${lv ? L(`いま ブースト ${lv}：${BOOST_FORM[lv - 1][0]}`, `今はブースト${lv}：${BOOST_FORM[lv - 1][1]}`) : L('いまは いつもの すがた。', '今はいつもの姿。')}</p><p class="small">${price(0) ? L('したの かずは、ハイレベルを 1つ クリアした ときの ごほうび。', '下の額は、ハイレベルを1つクリアした時のごほうび。') : ''}${L('つきが かわると、いつもの すがたに もどるよ。そだてた レベルや コインで かった ものは なくならないよ。', '月が替わると、いつもの姿にもどる。育てたレベルや、コインで買った強化はなくならないよ。')}</p></section>` : ''}
     ${back.length && lv < STEPS || coming ? `<section class="card gdback"><h2>${L('ゴールドを もどす', 'ゴールドをもどす')}</h2><p>${L('こんげつ もらった ゴールドを もどすと、ブーストが あがるよ。もどした ぶんは、つぎの つきに また もらえるよ。', '今月もらったゴールドをもどすと、ブーストが上がる。もどした分は、次の月になったらまたもらえるよ。')}</p>${coming ? `<p>${ASK.wait()}。</p>` : `<div class="btns">${back.map((_, n) => { const l = back.slice(0, n + 1), v = l.reduce((t, p) => t + p.yen, 0); return `<button class="btn" data-act="back1" data-n="${n + 1}">${yen(v)}${L('を もどす', 'をもどす')}　${ICON.bolt}＋${n + 1}</button>`; }).join('')}</div>`}</section>` : ''}
@@ -2914,7 +2926,7 @@ function signs(kid, T, asks) {
 const TROUBLE = { over: 'たまった分より多いので、承認できません。', month: '月が替わったので、ブーストには使えません。見送ってください。' };
 const PST = { lock: 'まだ', open: '子が選ぶところ', keep: 'ためた（ブースト）', late: '月末にまとめる分', wait: '返事待ち', got: 'もらった', coming: 'もどす申し込み中' };
 /** 実物の封筒と合わせるための数。put 入れた合計、t { earned, given, paid } */
-const envelope = (put, t, who = '') => `<ul class="plain envl"><li><span>入れた合計</span><b>${Y(put)}</b></li><li><span>子どもが手に入れた分${who}</span><b>${Y(t.earned)}</b></li><li><span>もうわたした分（入金・引いた印）</span><b>${Y(t.paid)}</b></li><li class="sum"><span>封筒に残っているはずの額</span><b>${Y(put - t.paid)}</b></li>${t.given !== t.paid ? `<li><span><small>承認ずみで、まだわたしていない分</small></span><small>${Y(t.given - t.paid)}</small></li>` : ''}</ul>`;
+const envelope = (put, t, who = '', stay = 0) => `<ul class="plain envl"><li><span>入れた合計</span><b>${Y(put)}</b></li><li><span>子どもが手に入れた分${who}</span><b>${Y(t.earned)}</b></li><li><span>もうわたした分（入金・引いた印）</span><b>${Y(t.paid)}</b></li><li class="sum"><span>封筒に残っているはずの額</span><b>${Y(put - t.paid)}</b></li>${stay ? `<li><span><small>このうち、親のものになった分（その月に終わらなかった分）</small></span><small>${Y(stay)}</small></li>` : ''}${t.given !== t.paid ? `<li><span><small>承認ずみで、まだわたしていない分</small></span><small>${Y(t.given - t.paid)}</small></li>` : ''}</ul>`;
 const others = () => store.state.kids.filter(k => !k.gone), nameOf = id => esc(store.state.kids.find(k => k.id === id)?.name || '？');
 /** ハイレベル用のプール。2人で1つの時は、どちらの子の画面にも同じものが出る */
 function poolCard(kid) {
@@ -2955,7 +2967,7 @@ const bothBox = () => { const l = store.state.kids; return l.length < 2 ? '' : `
 /** お試しシーズンの金額（①の代わり） */
 function tryCard(kid, i) {
   const old = goldInfo(kid, today()).old, ex = i.year || 0, l = ex ? TRY_MONTHS.map(m => ({ m, cap: capFor(kid, m, today()) })) : [];
-  return `<div class="card trycard"><h2>① お試しシーズンのプール<small>（${esc(kid.name)}）</small></h2><p class="small">2026年12月25日〜2027年3月31日。4月からの1年分とは別です。</p>${ex ? `${envelope(ex, i.two.year)}<h3>月ごとの額</h3><ul class="plain">${planRows(l)}</ul>` : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}
+  return `<div class="card trycard"><h2>① お試しシーズンのプール<small>（${esc(kid.name)}）</small></h2><p class="small">2026年12月25日〜2027年3月31日。4月からの1年分とは別です。</p>${ex ? `${envelope(ex, i.two.year, '', i.stay.year)}<h3>月ごとの額</h3><ul class="plain">${planRows(l)}</ul>` : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}
       ${num('gt', 'お試しシーズンの金額（3月末まで・円）', ex || '', 7)}<ul class="plain gtplan" hidden></ul><div class="btns"><button class="btn main" data-act="gtry">この金額にする</button></div>${bothBox()}<p class="small">3月末までの全部の額です（1か月分ではありません）。平日の数で、月ごとに分けます。3月までに入れれば、12月25日からやった分も数えます。後で変えた時は、次の月から変わります（初めて入れた月の中なら、今月から）。${old ? `前の版でたまった ${Y(old)} は、この金額にふくめて数えます。` : ''}</p><p class="small">4月になったら、1年分の金額を新しく入れてください。入れるまで、節目のゴールドは出ません。</p></div>`;
 }
 function goldPane(kid) {
@@ -2967,11 +2979,11 @@ function goldPane(kid) {
     <div class="card"><h2>申し込み（${wait.length}）</h2>${wait.map(req).join('') || '<p class="small">今はありません。子どもが「もらう」や「もどす」を押すと、ここに出ます。</p>'}<p class="small">おとうちゃんとおかあちゃんの、どちらか1人が押せば決まります。2人が同時に押しても1回分です（承認と見送りが重なった時は、承認になります）。</p></div>
     ${due.length ? `<div class="card gddue"><h2>キッズバンクでの手続きがまだ（${due.length}）</h2>${due.map(a => `<div class="gdreq" data-ref="${esc(a.id)}"><p>${a.t === 'back' ? '<span class="pill">もどす</span> ' : ''}<b class="big">${Y(a.yen)}</b>　<small>${who(a.ok)}が承認</small></p>${pay(a)}</div>`).join('')}</div>` : ''}
     ${on ? `<div class="card"><h2>${+ym.slice(5)}月のゴールド</h2><p><b class="big">${Y(x.sum)}</b> / 月の額 ${Y(x.cap)}${x.high.yen ? '（ハイレベルをふくむ）' : ''}</p>${bar(p.n, p.total)}<p class="small">今月の分 ${p.n} / ${p.total}回${p.fix ? `。まちがい直しが${p.fix}問残っています（直すと4つ目の節目）` : ''}</p>${x.cap ? `<ul class="plain">${x.parts.map(p => `<li><span>節目${p.k}<br><small>${PST[p.st]}</small></span><b>${Y(p.yen)}</b></li>`).join('')}<li><span>ハイレベル<br><small>${x.high.n}つクリア${x.high.wait ? `・確認中 ${x.high.wait}つ` : ''}</small></span><b>${Y(x.high.yen)}</b></li></ul><p>ブースト <b>${i.level}</b> / 4段（${kindName(ym)}）</p>` : `<p class="small">${tri ? 'お試しシーズン' : '年間'}の金額を入れると、節目の額が決まります。</p>`}<ul class="plain"><li><span>これまでにたまった分</span><b>${Y(i.earned)}</b></li><li><span>承認した分</span><b>${Y(i.given)}</b></li><li><span>まだわたしていない分</span><b>${Y(Math.max(0, room))}</b></li></ul>${i.months.length > 1 ? `<details><summary>月ごと</summary><ul class="plain">${[...i.months].reverse().map(m => `<li><span>${ymN(m.ym)}<br><small>節目 ${m.s} / 4・ハイレベル ${Y(m.high.yen)}</small></span><b>${Y(m.sum)} / ${Y(m.cap)}</b></li>`).join('')}</ul></details>` : ''}</div>` : `<div class="card"><h2>ゴールドは${isNew(T) ? '2028年3月で終わりました' : '2026年12月25日から'}</h2><p>わたしていない分は、このまま申し込めます。</p>${i.earned ? `<ul class="plain"><li><span>まだわたしていない分</span><b>${Y(Math.max(0, room))}</b></li></ul>` : ''}</div>`}
-    ${tri ? tryCard(kid, i) : `<div class="card"><h2>① 年間のプール<small>（${esc(kid.name)}）</small></h2>${i.year ? envelope(i.year, two.year) : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}${i.year ? `<p class="small">今月の額 ${Y(x.cap)}・${+nextYm.slice(5)}月の額 ${Y(monthCap(yearFor(kid, nextYm), nextYm))}</p>` : ''}
-      ${num('gy', '1年分の金額（円）', i.year || '', 7)}<div class="btns"><button class="btn main" data-act="gyear">この金額にする</button></div>${bothBox()}<p class="small">1年分を12で割った額が、1か月分です（割り切れない分は3月）。初めて入れた時は今月から、変えた時は次の月から使います。0にすると、次の月から止まります。</p>${i.tryYear || two.trial.earned ? `<details><summary>お試しシーズンの分（2027年3月まで）</summary>${envelope(i.tryYear, two.trial)}<p class="small">年間のプールとは別に数えます。</p></details>` : ''}</div>`}
+    ${tri ? tryCard(kid, i) : `<div class="card"><h2>① 年間のプール<small>（${esc(kid.name)}）</small></h2>${i.year ? envelope(i.year, two.year, '', i.stay.year) : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}${i.year ? `<p class="small">今月の額 ${Y(x.cap)}・${+nextYm.slice(5)}月の額 ${Y(monthCap(yearFor(kid, nextYm), nextYm))}</p>` : ''}
+      ${num('gy', '1年分の金額（円）', i.year || '', 7)}<div class="btns"><button class="btn main" data-act="gyear">この金額にする</button></div>${bothBox()}<p class="small">1年分を12で割った額が、1か月分です（割り切れない分は3月）。初めて入れた時は今月から、変えた時は次の月から使います。0にすると、次の月から止まります。</p>${i.tryYear || two.trial.earned ? `<details><summary>お試しシーズンの分（2027年3月まで）</summary>${envelope(i.tryYear, two.trial, '', i.stay.trial)}<p class="small">年間のプールとは別に数えます。</p></details>` : ''}</div>`}
     ${poolCard(kid)}${prizeCard(kid)}
     <div class="card"><h2>申し込みの記録</h2>${done.length ? `<ul class="plain gdlog">${done.slice(0, 80).map(a => { const b = a.t === 'back', w = b ? '引いた印' : '入金の印'; return `<li><div>${b ? '<span class="pill">もどす</span> ' : ''}<b>${Y(a.yen)}</b>　${{ wait: '返事待ち', ok: b ? '承認・引くのはまだ' : '承認・入金はまだ', paid: b ? '引いた' : '入金ずみ', no: '見送り' }[a.st]}<br><small>${[what(a), `${t(a)} 申し込み`, ...a.ok.map(d => `${t(d)} ${PARENTS[d.who]}が承認`), ...a.no.map(d => `${t(d)} ${PARENTS[d.who]}が見送り`), ...a.paid.map(d => `${t(d)} ${PARENTS[d.who]}が${w}`)].join('<br>')}${[...a.ok, ...a.no].filter(d => d.text).map(d => `<br>${PARENTS[d.who]}「${esc(d.text)}」`).join('')}</small>${a.paid.length > 1 ? `<p class="warn">2人とも${w}を付けています。キッズバンクで、二重になっていないか見てください。</p>` : ''}</div></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div>
-    <div class="card"><h2>ゴールドの決まり</h2><ul class="gdrule"><li>1枚＝1円。お金が動くのは、親が承認して、キッズバンクで自分で手続きした時だけです。</li><li>月の分を4つの節目に分け、4分の1終わるごとに、月の額の4分の1が出ます。4つ目は、全部の回が終わり、まちがえた問題を直した時です。</li><li>節目ごとに、子どもが「もらう」か「ブーストする」を選びます。どちらでも、合計の額は同じです。ブーストすると、その月の間だけ見た目が変わり、ハイレベル1つの額が上がります。</li><li>ためた分・まだもらっていない分・ハイレベルの分は、次の月になると、まとめて申し込めます。</li><li>ハイレベルの分は、②のプールから出ます。①は減りません。②がなくなると、ゴールドのかわりに、かしコインが出ます。</li><li>払う合計は、①②③に入れた額までです。①はシーズンごとに別に数えます。②③の残りは、4月になっても消えず、次のシーズンに持ちこします。③はランクのお祝いで、①②とは混ぜません。</li><li>2人がほとんど同時にクリアした時は、受け口に先に届いた方から決まります。届くまでは「確認中」と出ます。</li><li>「もどす」は、その月に承認した節目の分だけです。親が承認すると、ブーストが上がります。</li><li>その月に終わらなかった分も、後から終えれば、シーズンの終わり（お試しは2027年3月、次は2028年3月）までは出ます。前借りはできません。</li><li>テストは8割で合格です。3回受けても届かない時は、その単元のまちがいを全部直せば数えます。</li><li>端末の時計を変えることは、アプリでは止められません。上限はこえず、気づいた分は承認の画面に出します。だれが解いたかも分かりません。気になる時は「記録」を見てください。</li></ul></div></div>`;
+    <div class="card"><h2>ゴールドの決まり</h2><ul class="gdrule"><li>1枚＝1円。お金が動くのは、親が承認して、キッズバンクで自分で手続きした時だけです。</li><li>月の分を4つの節目に分け、4分の1終わるごとに、月の額の4分の1が出ます。4つ目は、全部の回が終わり、まちがえた問題を直した時です。</li><li>節目ごとに、子どもが「もらう」か「ブーストする」を選びます。どちらでも、合計の額は同じです。ブーストすると、その月の間だけ見た目が変わり、ハイレベル1つの額が上がります。</li><li>ためた分・まだもらっていない分・ハイレベルの分は、次の月になると、まとめて申し込めます。</li><li>ハイレベルの分は、②のプールから出ます。①は減りません。②がなくなると、ゴールドのかわりに、かしコインが出ます。</li><li>払う合計は、①②③に入れた額までです。①はシーズンごとに別に数えます。②③の残りは、4月になっても消えず、次のシーズンに持ちこします。③はランクのお祝いで、①②とは混ぜません。</li><li>2人がほとんど同時にクリアした時は、受け口に先に届いた方から決まります。届くまでは「確認中」と出ます。</li><li>「もどす」は、その月に承認した節目の分だけです。親が承認すると、ブーストが上がります。</li><li>その月に終わらなかった節目の分は、次の月にくりこさず、①のプールに残って、親のものになります。後から終えても出ません。その月のうちに着いた節目の分は、子どものものです。レッスンの残りは、次の月の分の後に出ます。前借りはできません。</li><li>テストは8割で合格です。3回受けても届かない時は、その単元のまちがいを全部直せば数えます。</li><li>端末の時計を変えることは、アプリでは止められません。上限はこえず、気づいた分は承認の画面に出します。だれが解いたかも分かりません。気になる時は「記録」を見てください。</li></ul></div></div>`;
 }
 /** 親の画面のボタン。again は画面の描き直し */
 function goldActs(kid, pane, again) {
