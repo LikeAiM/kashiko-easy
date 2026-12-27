@@ -1089,16 +1089,19 @@ function powerIn(g, ym, parts, today) {
 function goldInfo(kid, today) {
   const g = peekGold(kid), ym = ymOf(today), asks = goldAsks(kid), got = {}, held = {}, coming = {}, paid = {};
   for (const a of asks) for (const [k, v] of Object.entries(a.items)) { const s = a.t === 'back' ? -1 : 1; if (a.st === 'paid') paid[k] = (paid[k] || 0) + s * v; if (agreed(a)) got[k] = (got[k] || 0) + s * v; else if (a.st === 'wait') (a.t === 'back' ? coming : held)[k] = (a.t === 'back' ? coming : held)[k] + v || v; }
-  const back = {}, was = new Set(), take = {}; // back 今の決まりでもどした節目 → 教科の数 / was 前の決まりでもどした節目 / take 「もらう」を選んだ分（返事待ちも）。強化にためた分の申し込み（b）は入れない
-  for (const a of asks) if (a.t === 'back' && agreed(a) && a.ok.length) { const d = a.ok.map(x => x.day).sort()[0]; for (const k of Object.keys(a.items)) if (ymOf(k) === ymOf(d)) { if (a.v === 2) back[k] = a.n; else was.add(k); } }
+  // キッズバンクで戻した分（番号が kbask- で始まる。v は付けない。新しい v を作ると、更新前の端末が記録を捨てて額がずれる）は、持っているゴールドに戻るだけ。強化に使うかは、子どもが後で選ぶ（本人 2026-12-27）。soft：その前にキッズバンクが v: 2 で書いた分。もう強化に使った回数に足りない時だけ、強化用のまま数える
+  const soft = {}, back = {}, was = new Set(), take = {}; // back 今の決まりでもどした節目 → 教科の数 / was 前の決まりでもどした節目 / take 「もらう」を選んだ分（返事待ちも）。強化にためた分の申し込み（b）は入れない
+  for (const a of asks) if (a.t === 'back' && agreed(a) && a.ok.length) { const d = a.ok.map(x => x.day).sort()[0]; for (const k of Object.keys(a.items)) if (ymOf(k) === ymOf(d)) { const bank = a.id.startsWith('kbask-'); if (a.v === 2) (bank ? soft : back)[k] = a.n; else if (!bank) was.add(k); } }
   for (const a of asks) if (a.st !== 'no' && !a.b && (a.t !== 'back' || agreed(a))) for (const [k, v] of Object.entries(a.items)) take[k] = (take[k] || 0) + (a.t === 'back' ? -v : v);
   const value = {}; const list = goldMonths(ym).map(m => {
     const cap = capFor(kid, m, today), s = reached(kid, m, today), high = highSum(kid, m, today); if (high.yen) value[m + '.h'] = high.yen;
-    const parts = [1, 2, 3, 4].map(k => {
+    const make = use => [1, 2, 3, 4].map(k => {
       const id = `${m}.${k}`, yen = stepYen(cap, k), on = k <= s, x = got[id] || 0, w = held[id] || 0, k2 = g.keep2[id]; if (on && yen) value[id] = yen;
-      const boost = on && yen && !((m === ym ? take[id] : 0) > 0) ? (k2 && k2.d <= today ? k2.n : 0) || back[id] || 0 : 0, undo = on && yen > 0 && !k2 && !back[id] && x <= 0 && !w && ((g.keep[id] && g.keep[id] <= today) || was.has(id)); // boost：強化にためた節目（1つで強化できる回数）
+      const boost = on && yen && !((m === ym ? take[id] : 0) > 0) ? (k2 && k2.d <= today ? k2.n : 0) || back[id] || (use.has(id) ? soft[id] : 0) || 0 : 0, undo = on && yen > 0 && !k2 && !back[id] && x <= 0 && !w && ((g.keep[id] && g.keep[id] <= today) || was.has(id)); // boost：強化にためた節目（1つで強化できる回数）
       return { id, k, yen, boost, undo, st: !on ? 'lock' : w ? 'wait' : x > 0 ? coming[id] ? 'coming' : 'got' : m < ym ? 'late' : boost ? 'keep' : 'open' };
     });
+    const use = new Set(), did = (g.pow[m] || []).filter(x => x.d <= today).length; let parts = make(use);
+    for (const id of Object.keys(soft).filter(id => ymOf(id) === m).sort()) if (sum(parts.map(p => p.boost)) < did) { use.add(id); parts = make(use); }
     return { ym: m, cap, s, parts, high, power: powerIn(g, m, parts, today), sum: sum(parts.filter(p => p.st !== 'lock').map(p => p.yen)) + high.yen };
   });
   const old = oldSum(kid, today); if (old) value.old = old;
@@ -2544,9 +2547,9 @@ const mjs_core_bank_js = (() => {
 // キッズバンク（別のアプリ）の中で動く、ゴールドの計算の入り口。tools/build-bank.mjs がこのファイルと使う計算を1本にまとめ、GAS の Gold.gs の横に置く。
 // 決まりはここに書かず、gold.js・pool.js・log.js をそのまま使う。画面にも記録にも触らない。
 const { replay, kidIds } = mjs_core_log_js;
-const { goldInfo, goldAsks, askTrouble, canBack, powerTeam } = mjs_core_gold_js;
+const { goldInfo, goldAsks, askTrouble, canBack } = mjs_core_gold_js;
 const { poolEvent, poolInfo, poolFor } = mjs_core_pool_js;
-const { dayKey, gradeOf } = mjs_core_dates_js;
+const { dayKey } = mjs_core_dates_js;
 
 /** キッズバンクが手元に残す記録。ゴールドの額が決まるものだけ（答えや点は持っていかない） */
 const bankNeeds = e => !!e && (['kid', 'gold', 'fresh'].includes(e.type) || (e.type === 'set' && e.k === 'gold') || poolEvent(e));
@@ -2566,7 +2569,7 @@ const partsOf = i => i.now.parts.filter(p => p.rest > 0).sort((a, b) => (a.rest 
 const backsOf = i => canBack(i).sort((a, b) => a.yen - b.yen || a.k - b.k).map(p => [p.id, p.yen]);
 /**
  * その子のゴールド。ready：「はじめからにする」がすんでいるか（すむまでは、前の決まりの分が混ざるので換金しない）
- *   left 持っているゴールド（今換金できる合計） / keep 強化に使った分（ノルマが終わると left に入る） / back お金で戻せる合計 / asks 申し込み（新しい順）
+ *   left 持っているゴールド（今換金できる合計） / keep 強化にまわした分（ノルマが終わると left に入る） / back お金で戻せる合計 / asks 申し込み（新しい順）
  */
 function bankView(rows, id, now = new Date()) {
   const kid = kidOf(rows, id), today = dayKey(now), i = goldInfo(kid, today);
@@ -2590,7 +2593,7 @@ function bankAuto(rows, id, free, now = new Date()) {
 /** 申し込みの記録の中身（1つか2つ）。額は1枚から自由。まとめてもらえる分（ハイレベルなど。強化にひびかない）を先に使い、足りない分を今月の節目から。強化の数え方がちがうので分けて書く。持っている額をこえたら null */
 function bankAsk(rows, id, back, yen, now = new Date()) {
   const kid = kidOf(rows, id), today = dayKey(now), i = goldInfo(kid, today), most = back ? sum(backsOf(i).map(x => x[1])) : i.left; if (!kid.fresh || !Number.isInteger(yen) || yen < 1 || yen > most) return null;
-  if (back) return [{ act: 'back', yen, items: share(backsOf(i), yen), v: 2, n: powerTeam(gradeOf(kid, today)).length }];
+  if (back) return [{ act: 'back', yen, items: share(backsOf(i), yen) }];
   const a = Math.min(yen, i.pool), b = yen - a;
   return [...(a ? [{ act: 'ask', yen: a, items: share(Object.entries(i.lump), a), b: 1 }] : []), ...(b ? [{ act: 'ask', yen: b, items: share(partsOf(i), b) }] : [])];
 }
