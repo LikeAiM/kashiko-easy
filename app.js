@@ -396,7 +396,7 @@ const AGAIN = 1.1, TEST_AGAIN = 1.2;
 const DAY_MIN = 10, DAY_MAX = 15;
 /** 月の分は「その月の平日 − SPARE 日」で終わる量にする。2日は休んだ時のため、残りはテストの受け直し・まちがい直しのため（ぎりぎりにすると、休んだ月は4つ目の節目に着けない）。あまった平日は「しあげのふくしゅう」（year.js の fill）でうめる。祝日と年末年始は、もともと平日に数えない */
 const SPARE = 4;
-/** お試しの12月（5日分だけ）の時 */
+/** お試しの12月（4日分だけ）の時 */
 const SPARE_SHORT = 0;
 /** その日数でわった1日の分数：多い月は MONTH_MAX までへらし、少ない月は「ふくしゅう」を足して MONTH_MIN に届かせる */
 const MONTH_MAX = 13, MONTH_MIN = 12;
@@ -428,7 +428,7 @@ return { isWeekend, isRest, workdays, keepsOn };
 })();
 const mjs_core_year_js = (() => {
 // 1か月の量。お試しシーズン（2026年12月25日〜2027年3月）と、本番（2027年4月〜2028年3月）で、同じ決まりを使う。平日の週5日、1日10〜15分で、その月の分が全部終わるようにする（おうちの決まり 12/25）。土日は数えない。
-//   お試しの12月は、残りの平日5日分だけ。11月までの分は数えない（単元を12月〜3月の中だけで分け直す）。12月に入りきらない単元は、1月にも分ける
+//   お試しの12月は、残りの4日分（28〜31日）だけ。11月までの分は数えない（単元を12月〜3月の中だけで分け直す）。12月に入りきらない単元は、1月にも分ける
 //   応用の問題（level 3）は毎月の分から外して、月の分と「しあげのふくしゅう」が終わった後の「ハイレベル」（high.js）で出す。ふつうのペース（平日に1日10〜15分）では、しあげが月の最後の平日にちょうど終わるので、ハイレベルには届かない（おうちの決まり 12/26）。
 //   秒の見こみは time.js、平日の数は workday.js。上限をこえる月は、多い単元から順に「まなぶ・れんしゅう」の回数をへらす。単元そのものは1つも外さない。残した回数の中で、単元の始めから終わりまでの問題をまんべんなく出す
 //   少ない月は「ふくしゅう」（まちがい直し・計算・漢字・前の単元でまだ解いていない問題）の回を足す。へらした問題も、ここと「自由にやる」で出る
@@ -444,9 +444,9 @@ const isNew = day => day.length > 7 ? day >= NEW_DAY : day >= NEW_FROM;
 const isTry = day => isNew(day) && day < YEAR_FROM;
 /** その月のシーズンの、始めの月 */
 const seasonFrom = ym => ym < YEAR_FROM ? NEW_FROM : YEAR_FROM;
-/** お試しの月と、その学習する日の数。12月は、年末の29〜31日も数えて5日分（この3日は、休んでも連続は切れない） */
+/** お試しの月と、その学習する日の数。12月は、年末の29〜31日も数えて、28〜31日の4日分（全リセットの時に、残りの日数で割り直した。2026-12-27。この3日は、休んでも連続は切れない） */
 const TRY_MONTHS = ['2026-12', '2027-01', '2027-02', '2027-03'];
-const monthDays = ym => ym === NEW_FROM ? 5 : workdays(ym);
+const monthDays = ym => ym === NEW_FROM ? 4 : workdays(ym);
 /** 本番の年度の、学年の中の月の通し番号 → 'YYYY-MM' */
 const ymYear = a => { const m = a % 12 + 4; return m > 12 ? `${+YEAR_FROM.slice(0, 4) + 1}-${String(m - 12).padStart(2, '0')}` : `${YEAR_FROM.slice(0, 4)}-${String(m).padStart(2, '0')}`; };
 /** その月の分を終える日数と、分の上限（秒） */
@@ -915,22 +915,24 @@ const FOES = { sansu: ['kazu', 'katachi'], kokugo: ['moji', 'yomi'], rika: ['naz
 /** そのレッスンの敵。やった回数で決まるので、予告と同じ敵が、どの端末でも出る */
 const foeFor = (kid, les) => { if (les.k === 'test') return 'moyan'; const l = FOES[les.b === 'weak' ? 'other' : les.s] || FOES.other; return l[peekHero(kid).n % l.length]; };
 
-return { HERO_OF, HELPER, heroFor, teamFor, LESSON_XP, levelOf, stageOf, peekHero, heroInfo, heroAnswer, heroLesson, raceTarget, heroRace, heroRank, heroBuy, nextPart, lessonCoins, teamReady, FOES, foeFor, HEROES, PART_COST, STAGE_LV };
+return { HERO_OF, HELPER, heroFor, teamFor, LESSON_XP, levelOf, stageOf, peekHero, heroInfo, heroAnswer, heroLesson, raceTarget, heroRace, heroRank, heroBuy, nextPart, lessonCoins, teamReady, FOES, foeFor, HEROES, STAGE_LV };
 })();
 const mjs_core_pool_js = (() => {
 // ハイレベル用のプール（親がよけておくお金。1枚＝1円）。ハイレベルをクリアするたびに減り、なくなったらゴールドは出ない。
 //   「2人で1つ」（初めの設定）と「別々」がある。2人の記録をまたぐので、子ごとの状態（log.js の replay）とは別に、家の全部の記録から計算する
-//   記録：type 'pool'（kid は 'home'）… add 足す・へらす / price 1つの額 / mode 1つ・別々。クリアは、子の end の high { id 組, ok, y その時の1つの額 }
+//   記録：type 'pool'（kid は 'home'）… add 足す・へらす / price 1つの額（b 強化なし・m 全員4段。u は前の版が読むため） / mode 1つ・別々。クリアは、子の end の high { id 組, ok, y その時の1つの額 }
 //   大事な約束：どの端末でも同じ・合計がプールをこえない・決まった額として見せたものは減らない。そのために、受け口に「届いた順」（row.n。sync.js）に当てはめる。
 //     届いた順は後から変わらず、後から届いた記録は必ず後ろに付くので、前に決まった額は動かない。まだ受け口から返ってきていないクリアは「確認中」で、額は決めない。つないでいない端末は、その端末の時刻の順
 const { dayKey } = mjs_core_dates_js;
 const { NEW_FROM, NEW_TO } = mjs_core_year_js;
 
-const HOME = 'home', HIGH_MAX = 10000, POOL_MAX = 1000000, HIGH_START = { b: 30, u: 5 }, HIGH_STEPS = 4;
-/** ゴールドが出ない時のごほうび（かしコイン。1日の上限とは別） */
+const HOME = 'home', HIGH_MAX = 10000, POOL_MAX = 1000000, HIGH_BASE = 10, HIGH_START = { b: HIGH_BASE, m: 50 }, HIGH_STEPS = 4;
+/** 前の形 { b, u } の設定は、一番高い額をそのまま残し、強化なしの額を10円と読む（2026-12-27） */
+const priceOf = ({ b, u, m }) => m ? { b, m } : { b: Math.min(HIGH_BASE, b + u * HIGH_STEPS), m: b + u * HIGH_STEPS };
+/** 前の版の、ゴールドが出ない時のごほうび（かしコイン）。かしコインは 2026-12-27 に画面からなくした。前の記録を読むためだけに残す */
 const HIGH_COIN = 10;
 /** プールに関係のある記録か */
-const poolEvent = e => e.type === 'pool' || (e.type === 'end' && !!e.high?.ok && e.high.y > 0);
+const poolEvent = e => e.type === 'pool' || e.type === 'fresh' || (e.type === 'end' && !!e.high?.ok && e.high.y > 0);
 const sum = l => l.reduce((a, b) => a + b, 0);
 const start = () => ({ mode: 'one', one: 0, own: {}, price: HIGH_START, top: 0, put: 0, log: [], got: {}, seen: new Set() });
 const copy = s => ({ ...s, own: { ...s.own }, log: [...s.log], got: Object.fromEntries(Object.entries(s.got).map(([k, l]) => [k, [...l]])), seen: new Set(s.seen) });
@@ -941,11 +943,11 @@ function step(s, e) {
   if (e.type === 'end') {
     const day = dayKey(new Date(e.at)), ym = day.slice(0, 7), id = `${e.kid} ${e.high.id}`; if (ym < NEW_FROM || ym > NEW_TO) return; const l = s.got[e.kid] ||= [];
     if (s.seen.has(id)) { l.push({ ref: e.id, day, y: 0, dup: true }); return; } s.seen.add(id); // 同じ組のごほうびは1回だけ
-    const y = Math.min(e.high.y, s.top || HIGH_START.b + HIGH_START.u * HIGH_STEPS, s.mode === 'one' ? s.one : s.own[e.kid] || 0); if (s.mode === 'one') s.one -= y; else if (y) s.own[e.kid] -= y;
+    const y = Math.min(e.high.y, s.top || HIGH_START.m, s.mode === 'one' ? s.one : s.own[e.kid] || 0); if (s.mode === 'one') s.one -= y; else if (y) s.own[e.kid] -= y;
     l.push({ ref: e.id, day, y, want: e.high.y }); return;
   }
   const row = { id: e.id, act: e.act, who: e.who, at: e.at, to: e.to, v: e.v };
-  if (e.act === 'price') { s.price = { b: e.b, u: e.u }; s.top = Math.max(s.top, e.b + e.u * HIGH_STEPS); Object.assign(row, s.price); }
+  if (e.act === 'price') { s.price = priceOf(e); s.top = Math.max(s.top, s.price.m); Object.assign(row, s.price); }
   else if (e.act === 'add') {
     const put = (k, v) => { const now = k ? s.own[k] || 0 : s.one, d = Math.max(-now, v); if (k) s.own[k] = now + d; else s.one = now + d; return d; }; // へらすのは、残りまで
     if (s.mode === 'one') row.v = put(null, e.v); else if (e.to !== 'one') row.v = put(e.to, e.v); else row.v = sum(Object.entries(split(Math.abs(e.v), Object.fromEntries(Object.keys(s.own).map(k => [k, 1])))).map(([k, v]) => put(k, Math.sign(e.v) * v))); // 切り替えと行きちがいになった分は、みんなで同じだけ分ける
@@ -962,7 +964,8 @@ function step(s, e) {
  *   wait 子ごとの確認中 [{ ref, day, want }], soon まだ届いていない分も入れた見こみ（同じ形）, late 届いていないプールの記録の数 }
  */
 function poolInfo(rows, linked) {
-  const list = rows.filter(r => poolEvent(r.e)), at = (a, b) => a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.e.id < b.e.id ? -1 : 1, sent = list.filter(r => r.n != null).sort((a, b) => a.n - b.n), rest = list.filter(r => r.n == null).sort(at);
+  const from = {}; for (const { e } of rows) if (e.type === 'fresh' && !(from[e.kid] > e.at)) from[e.kid] = e.at; // 「はじめからにする」より前のクリアは数えず、その分はプールにもどす（承認ずみの分は gold.js の cut で引く）
+  const list = rows.filter(r => poolEvent(r.e) && r.e.type !== 'fresh' && !(r.e.type === 'end' && r.e.at < from[r.e.kid])), at = (a, b) => a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.e.id < b.e.id ? -1 : 1, sent = list.filter(r => r.n != null).sort((a, b) => a.n - b.n), rest = list.filter(r => r.n == null).sort(at);
   const s = start(); for (const r of sent) step(s, r.e); if (!linked) for (const r of rest) step(s, r.e); const t = copy(s), wait = {};
   if (linked) for (const r of rest) { step(t, r.e); if (r.e.type === 'end') { const x = t.got[r.e.kid]?.at(-1); if (x?.ref === r.e.id && !x.dup) (wait[r.e.kid] ||= []).push({ ref: r.e.id, day: x.day, want: x.y }); } }
   const out = s => ({ mode: s.mode, price: s.price, put: s.put, rest: all(s), own: s.own, log: s.log, got: s.got });
@@ -973,24 +976,29 @@ const restOf = (p, id) => p.mode === 'one' ? p.rest : p.own[id] || 0;
 /** 子の状態に付けておく控え（kid.pool）。kid.gold の計算（gold.js）と画面は、これだけを見る */
 const poolFor = (p, id) => ({ mode: p.mode, price: p.price, put: p.put, rest: restOf(p, id), free: restOf(p.soon, id), got: p.got[id] || [], wait: p.wait[id] || [] });
 /** 残りが少ない：一番高い額で10回分より少ない */
-const poolLow = (p, id) => p.put > 0 && restOf(p, id) < (p.price.b + p.price.u * HIGH_STEPS) * 10;
+const poolLow = (p, id) => p.put > 0 && restOf(p, id) < p.price.m * 10;
 
 return { HOME, HIGH_COIN, poolEvent, poolInfo, restOf, poolFor, poolLow, HIGH_MAX, POOL_MAX, HIGH_STEPS };
 })();
 const mjs_core_gold_js = (() => {
 // かしコインゴールドの決まり（1枚＝1円。お試しシーズン 2026年12月25日〜2027年3月と、本番 2027年4月〜2028年3月）。全部、記録（log.js）を当てはめた kid.gold から計算する。
-//   本番は 年間の金額 ÷ 12 ＝ 月の額。お試しは、入れた額を学習する日の数で月ごとに割る（12月は5日分）。金額はシーズンごとに別で、4月に本番の金額を入れるまでは出ない。月の分を4つの節目に分け、着くたびに「もらう」か「ブーストする（ためる）」を選ぶ。ためた分とまだもらっていない分は、月が替わるとまとめてもらえる
+//   本番は 年間の金額 ÷ 12 ＝ 月の額。お試しは、入れた額を4か月（12〜3月）で同じ額に分ける。金額はシーズンごとに別で、4月に本番の金額を入れるまでは出ない。月の分を4つの節目に分け、着くたびに「もらう」か「強化する（ためる）」を選ぶ。ためた分は、4つ目の節目に着いたらその月のうちに、着かなければ月が替わった時に、まとめてもらえる（2026-12-27）
+//   強化はヒーローごとに4段。節目を1つためると、教科の数だけ強化できる（小5・6は5回、小1・2は2回）。4つためると、ちょうど全員が4段。もらった後も、強化は月末まで残る
+//   印（v: 2）のない keep・back は前の決まりのもの。強化には数えず、その節目は「選ぶ」にもどす
 //   その月のうちに着かなかった節目は、後から終えても出ない。次の月にもくりこさず、プールに残って親のものになる（2026-12-27）
-//   ハイレベルの分は、別のプールから出る（pool.js）。ここでは、決まった分（kid.pool）を月ごとに足すだけ
+//   ハイレベルの分は、別のプールから出る（pool.js）。ここでは、決まった分（kid.pool）を月ごとに足すだけ。クリアするごとに、すぐもらえる
 //   大事な約束：①合計は「年間の金額＋プールに入れた合計」をこえない ②終えていない分・次の月の分は出ない ③前に見せた額は減らない ④金額は親が入れるまで 0 ⑤2026年12月25日より前は出さない
 //   ③のために：節目に着いたことは、その時の端末が記録に残す（reach。月・何番目・その時の月の額）。問題の数や設定が後で変わっても、着いた節目は消えない。どの端末でも、同じ記録からは同じ額になる
 //   ゴールドの1つ1つに番号を付けて数える：'2027-04.1'〜'.4' 節目の分 / '2027-04.h' ハイレベルの分 / 'old' 前の版（2026年12月）の形でたまった分。お試しの金額にふくめて数える
 const { allVers, TEST_PASS } = mjs_core_progress_js;
-const { NEW_FROM, NEW_TO, YEAR_FROM, TRY_MONTHS, monthDays, isNew, isTry } = mjs_core_year_js;
+const { NEW_FROM, NEW_TO, YEAR_FROM, isNew, isTry } = mjs_core_year_js;
 const { HIGH_COIN } = mjs_core_pool_js;
+const { HERO_OF } = mjs_core_hero_js;
 
 const YEAR_MAX = 1000000, STEPS = 4;
-const blank = () => ({ set: [], m: {}, r: {}, keep: {}, gift: {}, asks: [], dec: {}, fast: {}, back: {} });
+/** 強化できるヒーロー（教科の担当だけ）。n は教科の数（2か5） */
+const powerTeam = n => n <= 2 ? [HERO_OF.sansu, HERO_OF.kokugo] : Object.values(HERO_OF);
+const blank = () => ({ set: [], m: {}, r: {}, keep: {}, keep2: {}, pow: {}, gift: {}, asks: [], dec: {}, fast: {}, back: {}, cut: 0 });
 const state = kid => { const g = kid.gold ||= blank(); for (const [k, v] of Object.entries(blank())) g[k] ||= v; return g; };
 const NONE = blank();
 const peekGold = kid => kid.gold ? { ...NONE, ...kid.gold } : NONE;
@@ -1001,10 +1009,9 @@ const sum = l => l.reduce((a, b) => a + b, 0), ymOf = d => d.slice(0, 7), inYear
 const goldMonths = to => { const out = []; for (let y = +NEW_FROM.slice(0, 4), m = +NEW_FROM.slice(5); ; m === 12 ? (y++, m = 1) : m++) { const k = `${y}-${String(m).padStart(2, '0')}`; if (k > to || k > NEW_TO) return out; out.push(k); } };
 
 /* ---- 金額 ---- */
-const TRY_DAYS = sum(TRY_MONTHS.map(monthDays)), tryCap = (v, ym) => Math.floor(v * monthDays(ym) / TRY_DAYS);
 const byYear = (year, ym) => ym.endsWith('-03') ? year - Math.floor(year / 12) * 11 : Math.floor(year / 12);
-/** シーズンの金額 → その月の額。本番は12で割り、お試しは学習する日の数で割る。余りは最後の3月に足す */
-const monthCap = (year, ym) => ym < YEAR_FROM ? ym === '2027-03' ? year - sum(TRY_MONTHS.slice(0, 3).map(m => tryCap(year, m))) : tryCap(year, ym) : byYear(year, ym);
+/** シーズンの金額 → その月の額。本番は12で割り、お試しは4か月で同じ額に分ける（2026-12-27）。余りは最後の3月に足す */
+const monthCap = (year, ym) => ym < YEAR_FROM ? Math.floor(year / 4) + (ym === '2027-03' ? year % 4 : 0) : byYear(year, ym);
 /** その月に使う設定。変えた金額は次の月から。初めて入れた月だけは、その月から使う */
 const inUse = (l, ym) => l.findLast(s => ymOf(s.d) < ym) || l.findLast(s => ymOf(s.d) === ym);
 /** そのシーズンの間に入れた設定だけ。前の版で入れた1年分の金額（y が無い）は、お試しには使わない */
@@ -1014,12 +1021,12 @@ const yearFor = (kid, ym) => { const l = setsFor(kid, ym), m0 = l.length ? ymOf(
 /** その月の額。後から金額がへっても、節目で見せた時の額は下げない。どの月も「そのシーズンに入れた中で一番大きい金額」の月割りをこえない */
 function capFor(kid, ym, today = '9') {
   const g = peekGold(kid), pins = Object.entries(g.r[ym]?.c || {}).filter(([, d]) => d <= today).map(([c]) => +c); const v = yearFor(kid, ym); // お試しは、前の形でもう出た分を先に引いてから割る（二重に払わない）
-  return Math.min(Math.max(monthCap(isTry(ym) ? Math.max(0, v - oldSum(kid, today)) : v, ym), 0, ...pins), monthCap(Math.max(0, ...setsFor(kid, ym).map(s => s.v)), ym));
+  return Math.min(Math.max(monthCap(isTry(ym) ? Math.max(0, v - oldSum(kid, today) - g.cut) : v, ym), 0, ...pins), monthCap(Math.max(0, ...setsFor(kid, ym).map(s => s.v)), ym));
 }
 /** 節目 k（1〜4）の額。割り切れない分は4つ目に足す */
 const stepYen = (cap, k) => k < STEPS ? Math.floor(cap / STEPS) : cap - Math.floor(cap / STEPS) * (STEPS - 1);
-/** ハイレベル1つの額（ブーストの段ごとに上がる）{ y 決めた額, now 今クリアしたら出る額（残りが少ない時は残りまで。確認中の分も引いておく） }。プールが空なら0 */
-function highPrice(kid, ym, level) { const p = kid.pool, y = p?.put && inYear(ym) ? p.price.b + p.price.u * level : 0, now = Math.min(y, p?.free || 0, p?.rest || 0); return now > 0 ? { y, now } : { y: 0, now: 0 }; }
+/** ハイレベル1つの額（強化1回ごとに上がり、全員4段でちょうど最大。power は goldInfo の power）{ y 決めた額, now 今クリアしたら出る額（残りが少ない時は残りまで。確認中の分も引いておく） }。プールが空なら0 */
+function highPrice(kid, ym, power) { const p = kid.pool, y = p?.put && inYear(ym) ? p.price.b + (power?.total ? Math.floor((p.price.m - p.price.b) * power.used / power.total) : 0) : 0, now = Math.min(y, p?.free || 0, p?.rest || 0); return now > 0 ? { y, now } : { y: 0, now: 0 }; }
 
 /* ---- 記録を当てはめる ---- */
 function goldSet(kid, e, day) { state(kid).set.push({ d: day, v: e.v, who: e.who, y: e.y }); return {}; }
@@ -1040,12 +1047,19 @@ function goldEnd(kid, e, day, goalSec, out) {
 function goldAct(kid, e, day) {
   const g = state(kid);
   switch (e.act) {
-    case 'ask': case 'back': g.asks.push({ id: e.id, t: e.act, yen: e.yen, items: e.items || { old: e.yen }, day, at: e.at }); return {};
+    case 'ask': case 'back': g.asks.push({ id: e.id, t: e.act, yen: e.yen, items: e.items || { old: e.yen }, day, at: e.at, b: e.b, v: e.v, n: e.n }); return {};
     case 'gift': { const out = {}; gift(kid, e.ref, out); return out; }
     case 'reach': { if (!inYear(e.ym) || e.ym > ymOf(day) || (e.ym < ymOf(day) && !e.in)) return { void: true }; /* in は、その月のうちに着いていたのに、2台の記録がそろうのがおくれた分 */ const r = g.r[e.ym] ||= { s: {}, c: {} }; for (let k = 1; k <= e.s; k++) first(r.s, k, day); if (e.c) first(r.c, e.c, day); return {}; }
-    case 'keep': if (ymOf(e.item) !== ymOf(day)) return { void: true }; first(g.keep, e.item, day); return {}; // ブーストは、その月のうちだけ
+    case 'keep': if (ymOf(e.item) !== ymOf(day)) return { void: true }; if (e.v !== 2) first(g.keep, e.item, day); else if (!g.keep2[e.item] || day < g.keep2[e.item].d) g.keep2[e.item] = { d: day, n: e.n }; return {}; // 強化は、その月のうちだけ
+    case 'power': if (e.ym !== ymOf(day)) return { void: true }; (g.pow[e.ym] ||= []).push({ h: e.h, d: day }); return {}; // 回数と段の上限は、見る時に数える
   }
   const d = g.dec[e.ref] ||= { ok: [], no: [], paid: [] }; if (!d[e.act].some(x => x.who === e.who)) d[e.act].push({ who: e.who, at: e.at, day, text: e.text }); return {}; // 端末の時計のずれで、申し込みより前の時刻になることもあるので、番号で残しておく
+}
+
+/** 「はじめからにする」より前に承認した・わたした分。お試しシーズンの額から先に引いてから割る（二重に払わない）。before はそれより前の記録、all は全部（承認や入金の印だけ、後から付くことがある） */
+function goldCut(kid, before, all) {
+  const t = {}; for (const e of before) if (e.type === 'gold' && (e.act === 'ask' || e.act === 'back')) goldAct(t, e, ''); for (const e of all) if (e.type === 'gold' && ['ok', 'no', 'paid'].includes(e.act)) goldAct(t, e, '');
+  state(kid).cut = Math.max(0, sum(goldAsks(t).filter(agreed).map(a => a.t === 'back' ? -a.yen : a.yen)));
 }
 
 /* ---- 見る ---- */
@@ -1058,39 +1072,50 @@ function goldAsks(kid) {
   const g = peekGold(kid); return g.asks.map(a => { const d = g.dec[a.id] || { ok: [], no: [], paid: [] }; return { ...a, ...d, st: d.paid.length ? 'paid' : d.ok.length ? 'ok' : d.no.length ? 'no' : 'wait' }; });
 }
 const agreed = a => a.st === 'ok' || a.st === 'paid';
+/** その月の強化 { n 教科の数, used 使った回数, total 全部の回数, slots 使える回数, left あと何回, by ヒーローごとの段 }。上限をこえた分は、記録の順で後の方を数えない */
+function powerIn(g, ym, parts, today) {
+  const on = parts.filter(p => p.boost), n = Math.max(0, ...on.map(p => p.boost)), team = powerTeam(n), slots = sum(on.map(p => p.boost)), by = {}; let used = 0;
+  for (const x of g.pow[ym] || []) if (x.d <= today && used < slots && team.includes(x.h) && (by[x.h] || 0) < STEPS) { by[x.h] = (by[x.h] || 0) + 1; used++; }
+  return { n, used, total: n * STEPS, slots, left: Math.min(slots, n * STEPS) - used, by };
+}
 /**
  * 全部のまとめ。
- *   earned たまった分 / given 承認してわたした分（もどした分を引く） / wait 返事待ち / left 今もらえる分 / over わたしすぎ / level 今のブースト（0〜4）
+ *   earned たまった分 / given 承認してわたした分（もどした分を引く） / wait 返事待ち / left 今もらえる分 / over わたしすぎ / power 今月の強化（powerIn） / undo 前の決まりの強化から「選ぶ」にもどした節目 { n, yen }
  *   year 今のシーズンに入れた金額（tryYear はお試しの金額）
  *   two 今のシーズンの分（year）・お試しの分（trial）・ハイレベルの分（high）ごとの { earned たまった, given 承認した, paid もうわたした }
  *   stay その月に終わらず、プールに残った分 { year 今のシーズン, trial お試し }
- *   now 今月 { ym, cap, s 着いた節目, parts, high, level } / months 月ごと / lump 月が終わってまとめてもらえる分の番号と額
+ *   now 今月 { ym, cap, s 着いた節目, parts, high, power } / months 月ごと / lump まとめてもらえる分（月が終わった分・ハイレベル・4つ目まで着いた月の強化の分）の番号と額
  */
 function goldInfo(kid, today) {
   const g = peekGold(kid), ym = ymOf(today), asks = goldAsks(kid), got = {}, held = {}, coming = {}, paid = {};
   for (const a of asks) for (const [k, v] of Object.entries(a.items)) { const s = a.t === 'back' ? -1 : 1; if (a.st === 'paid') paid[k] = (paid[k] || 0) + s * v; if (agreed(a)) got[k] = (got[k] || 0) + s * v; else if (a.st === 'wait') (a.t === 'back' ? coming : held)[k] = (a.t === 'back' ? coming : held)[k] + v || v; }
-  const back = new Set(asks.filter(a => a.t === 'back' && agreed(a) && a.ok.length).flatMap(a => { const d = a.ok.map(x => x.day).sort()[0]; return Object.keys(a.items).filter(k => ymOf(k) === ymOf(d)); }));
+  const back = {}, was = new Set(), take = {}; // back 今の決まりでもどした節目 → 教科の数 / was 前の決まりでもどした節目 / take 「もらう」を選んだ分（返事待ちも）。強化にためた分の申し込み（b）は入れない
+  for (const a of asks) if (a.t === 'back' && agreed(a) && a.ok.length) { const d = a.ok.map(x => x.day).sort()[0]; for (const k of Object.keys(a.items)) if (ymOf(k) === ymOf(d)) { if (a.v === 2) back[k] = a.n; else was.add(k); } }
+  for (const a of asks) if (a.st !== 'no' && !a.b && (a.t !== 'back' || agreed(a))) for (const [k, v] of Object.entries(a.items)) take[k] = (take[k] || 0) + (a.t === 'back' ? -v : v);
   const value = {}; const list = goldMonths(ym).map(m => {
     const cap = capFor(kid, m, today), s = reached(kid, m, today), high = highSum(kid, m, today); if (high.yen) value[m + '.h'] = high.yen;
     const parts = [1, 2, 3, 4].map(k => {
-      const id = `${m}.${k}`, yen = stepYen(cap, k), on = k <= s, x = got[id] || 0, w = held[id] || 0; if (on && yen) value[id] = yen;
-      return { id, k, yen, st: !on ? 'lock' : w ? 'wait' : x > 0 ? coming[id] ? 'coming' : 'got' : m < ym ? 'late' : (g.keep[id] && g.keep[id] <= today) || back.has(id) ? 'keep' : 'open' };
+      const id = `${m}.${k}`, yen = stepYen(cap, k), on = k <= s, x = got[id] || 0, w = held[id] || 0, k2 = g.keep2[id]; if (on && yen) value[id] = yen;
+      const boost = on && yen && !((m === ym ? take[id] : 0) > 0) ? (k2 && k2.d <= today ? k2.n : 0) || back[id] || 0 : 0, undo = on && yen > 0 && !k2 && !back[id] && x <= 0 && !w && ((g.keep[id] && g.keep[id] <= today) || was.has(id)); // boost：強化にためた節目（1つで強化できる回数）
+      return { id, k, yen, boost, undo, st: !on ? 'lock' : w ? 'wait' : x > 0 ? coming[id] ? 'coming' : 'got' : m < ym ? 'late' : boost ? 'keep' : 'open' };
     });
-    return { ym: m, cap, s, parts, high, level: parts.filter(p => m < ym ? p.st !== 'lock' && (g.keep[p.id] || back.has(p.id)) : p.st === 'keep').length, sum: sum(parts.filter(p => p.st !== 'lock').map(p => p.yen)) + high.yen };
+    return { ym: m, cap, s, parts, high, power: powerIn(g, m, parts, today), sum: sum(parts.filter(p => p.st !== 'lock').map(p => p.yen)) + high.yen };
   });
   const old = oldSum(kid, today); if (old) value.old = old;
-  const now = list.at(-1)?.ym === ym ? list.at(-1) : { ym, cap: 0, s: 0, parts: [], high: { n: 0, yen: 0, wait: 0 }, level: 0, sum: 0 };
+  const now = list.at(-1)?.ym === ym ? list.at(-1) : { ym, cap: 0, s: 0, parts: [], high: { n: 0, yen: 0, wait: 0 }, power: powerIn(g, ym, [], today), sum: 0 };
+  const ready = new Set(now.s >= STEPS ? now.parts.filter(p => p.boost).map(p => p.id) : []), undone = now.parts.filter(p => p.undo);
   for (const k of Object.keys(held)) held[k] = Math.min(held[k], Math.max(0, (value[k] || 0) - (got[k] || 0))); // 2台が通信なしで同じ分を申し込んだ時は、1回分だけを返事待ちと数える
   const rest = {}; for (const k of new Set([...Object.keys(value), ...Object.keys(got), ...Object.keys(held)])) { const v = (value[k] || 0) - (got[k] || 0) - (held[k] || 0); if (v) rest[k] = v; }
-  const over = sum(Object.values(rest).filter(v => v < 0).map(v => -v)), lump = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v < 0 || k === 'old' || ymOf(k) < ym)), pool = sum(Object.values(lump)), open = now.parts.filter(p => p.st === 'open');
+  const over = sum(Object.values(rest).filter(v => v < 0).map(v => -v)), lump = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v < 0 || k === 'old' || ymOf(k) < ym || k.endsWith('h') || ready.has(k))), pool = sum(Object.values(lump)), open = now.parts.filter(p => p.st === 'open');
   const kind = f => { const t = o => sum(Object.entries(o).filter(([k]) => f(k)).map(([, v]) => v)); return { earned: t(value), given: t(got), paid: t(paid) }; }; // 年間の分とハイレベルの分は、封筒が別なので混ぜない
   const stay = f => sum(list.filter(m => m.ym < ym && f(m.ym)).flatMap(m => m.parts).filter(p => p.st === 'lock').map(p => p.yen));
   const earned = sum(Object.values(value)), given = sum(Object.values(got)), wait = sum(Object.values(held));
-  return { on: isNew(today) && (now.cap > 0 || earned > 0 || asks.length > 0 || kid.pool?.put > 0), now, months: list, asks, earned, given, wait, old, over, lump, pool: Math.max(0, pool), left: Math.max(0, pool) + (pool >= 0 ? sum(open.map(p => p.yen)) : 0), level: now.level, room: Math.max(0, earned - given - wait), value, got, stay: { year: stay(m => isTry(m) === isTry(ym)), trial: stay(isTry) }, year: setsFor(kid, ym).at(-1)?.v || 0, tryYear: setsFor(kid, NEW_FROM).at(-1)?.v || 0, two: { year: kind(k => !k.endsWith('h') && tryKey(k) === ym < YEAR_FROM), trial: kind(k => !k.endsWith('h') && tryKey(k)), high: kind(k => k.endsWith('h')) } };
+  return { on: isNew(today) && (now.cap > 0 || earned > 0 || asks.length > 0 || kid.pool?.put > 0), now, months: list, asks, earned, given, wait, old, over, lump, pool: Math.max(0, pool), left: Math.max(0, pool) + (pool >= 0 ? sum(open.map(p => p.yen)) : 0), power: now.power, undo: { n: undone.length, yen: sum(undone.map(p => p.yen)) }, room: Math.max(0, earned - given - wait), value, got, stay: { year: stay(m => isTry(m) === isTry(ym)), trial: stay(isTry) }, year: setsFor(kid, ym).at(-1)?.v || 0, tryYear: setsFor(kid, NEW_FROM).at(-1)?.v || 0, two: { year: kind(k => !k.endsWith('h') && tryKey(k) === ym < YEAR_FROM), trial: kind(k => !k.endsWith('h') && tryKey(k)), high: kind(k => k.endsWith('h')) } };
 }
-const boostOf = (kid, today) => isNew(today) ? goldInfo(kid, today).level : 0;
-/** もどせる分：今月の節目のうち、承認されてもらった分だけ（ほかの月・返事待ち・もどす申し込み中のものは入らない） */
-const canBack = info => info.now.parts.filter(p => p.st === 'got');
+/** 今月の、そのヒーローの強化の段（0〜4） */
+const boostOf = (kid, today, id) => isNew(today) ? goldInfo(kid, today).power.by[id] || 0 : 0;
+/** もどせる分：今月の節目のうち、「もらう」を選んで承認された分だけ（ほかの月・返事待ち・もどす申し込み中のものは入らない） */
+const canBack = info => info.now.parts.filter(p => p.st === 'got' && !p.boost);
 /** 親が承認してよいか。だめならわけを返す */
 function askTrouble(kid, a, today) {
   const i = goldInfo(kid, today);
@@ -1125,7 +1150,7 @@ function oldYen(kid, ym, today) {
 }
 const oldSum = (kid, today) => sum(Object.keys(peekGold(kid).m).map(ym => oldYen(kid, ym, today)));
 
-return { YEAR_MAX, peekGold, goldMonths, monthCap, yearFor, capFor, stepYen, highPrice, goldSet, tooFast, clockBack, goldEnd, goldAct, reached, goldAsks, goldInfo, boostOf, canBack, askTrouble, BAR_YEN, testDup, goldSigns, goldTest, goldFix, oldYen, oldSum, STEPS, goldBar };
+return { YEAR_MAX, powerTeam, peekGold, goldMonths, monthCap, yearFor, capFor, stepYen, highPrice, goldSet, tooFast, clockBack, goldEnd, goldAct, goldCut, reached, goldAsks, goldInfo, boostOf, canBack, askTrouble, BAR_YEN, testDup, goldSigns, goldTest, goldFix, oldYen, oldSum, STEPS, goldBar };
 })();
 const mjs_core_log_js = (() => {
 // 記録のもと。1つ1つのできごとを、消さずに足していく。今の状態（進み具合・コイン・間違い直しの日）は、これを順に当てはめれば作り直せる。
@@ -1137,16 +1162,16 @@ const mjs_core_log_js = (() => {
 const { newKid, record, unitState, dayState, addTest, fixAnswer, addCoins, TEST_PASS } = mjs_core_progress_js;
 const { heroAnswer, heroLesson, heroRace, heroRank, heroBuy, lessonCoins, HEROES } = mjs_core_hero_js;
 const { rankAnswer, rankEnd, rankExam } = mjs_core_rank_js;
-const { goldSet, goldTest, goldFix, goldEnd, goldAct, YEAR_MAX } = mjs_core_gold_js;
+const { goldSet, goldTest, goldFix, goldEnd, goldAct, goldCut, powerTeam, YEAR_MAX } = mjs_core_gold_js;
 const { HOME, HIGH_MAX, POOL_MAX, HIGH_STEPS } = mjs_core_pool_js;
 const { prizeAct, PRIZE_MAX } = mjs_core_prize_js;
 const { dayKey, addDays } = mjs_core_dates_js;
 const { GOAL_SEC_OLD, goalSec } = mjs_core_time_js;
 const { isNew, YEAR_FROM } = mjs_core_year_js;
 
-const TYPES = ['kid', 'set', 'start', 'end', 'lesson', 'answer', 'step', 'test', 'write', 'mark', 'buy', 'exam', 'gold', 'pool', 'prize'];
+const TYPES = ['kid', 'set', 'start', 'end', 'lesson', 'answer', 'step', 'test', 'write', 'mark', 'buy', 'exam', 'gold', 'pool', 'prize', 'fresh'];
 /** 記録の形の番号。種類や、validEvent が通すものを増やしたら1つ上げる。上がった時、端末は受け口を最初から読み直す（古い版の時に知らずに捨てた記録を取りもどすため。sync.js） */
-const FORMAT = 5;
+const FORMAT = 7;
 const LES = ['learn', 'drill', 'challenge', 'test', 'bonus', 'high', 'review'], GOAL_SEC = GOAL_SEC_OLD;
 const SUBS = ['kokugo', 'sansu', 'rika', 'shakai', 'eigo'];
 /** レッスンの印 { k 種類, u 単元, s 教科, b ボーナスの中身, goal その日の目標 [回数, 10分をこえた時の回数] } */
@@ -1164,12 +1189,15 @@ const okPin = p => p == null || (count(p.c, YEAR_MAX) && count(p.b) && p.b > 0 &
 const okEnd = e => (e.cv == null || e.cv === 2) && (e.res == null || (Array.isArray(e.res) && e.res.length === 4 && e.res.every(n => count(n)))) && (e.race == null || (count(e.race.g, 6) && count(e.race.n, 50) && e.race.n > 0 && count(e.race.sec, 9999) && count(e.race.miss, 50))) && okPin(e.gold) && (e.high == null || (/^[\w-]{3,80}$/.test(e.high.id) && count(e.high.ok, 1) && count(e.high.y, HIGH_MAX * (HIGH_STEPS + 1))));
 /** ゴールドの番号（gold.js の始めの説明）→ 額 */
 const ITEM = /^(20\d\d-(0[1-9]|1[0-2])\.[1-4h]|old)$/, okItems = (o, yen, back) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length <= 80 && Object.entries(o).every(([k, v]) => ITEM.test(k) && Number.isInteger(v) && Math.abs(v) <= YEAR_MAX && (!back || (v > 0 && /\.[1-4]$/.test(k)))) && Object.values(o).reduce((a, b) => a + b, 0) === yen;
+/** 今の決まりの強化（v: 2）には、教科の数 n が付く */
+const okTeam = e => e.v == null ? e.n == null : e.v === 2 && (e.n === 2 || e.n === 5);
 function okGold(e) {
   switch (e.act) {
-    case 'ask': return count(e.yen, YEAR_MAX * 10) && e.yen > 0 && (e.items == null || okItems(e.items, e.yen));
-    case 'back': return count(e.yen, YEAR_MAX) && e.yen > 0 && okItems(e.items, e.yen, true);
+    case 'ask': return count(e.yen, YEAR_MAX * 10) && e.yen > 0 && (e.items == null || okItems(e.items, e.yen)) && (e.b == null || e.b === 1);
+    case 'back': return count(e.yen, YEAR_MAX) && e.yen > 0 && okItems(e.items, e.yen, true) && okTeam(e);
     case 'reach': return /^20\d\d-(0[1-9]|1[0-2])$/.test(e.ym) && count(e.s, 4) && e.s > 0 && count(e.c, YEAR_MAX) && (e.in == null || e.in === 1);
-    case 'keep': return typeof e.item === 'string' && /\.[1-4]$/.test(e.item) && ITEM.test(e.item);
+    case 'keep': return typeof e.item === 'string' && /\.[1-4]$/.test(e.item) && ITEM.test(e.item) && okTeam(e);
+    case 'power': return /^20\d\d-(0[1-9]|1[0-2])$/.test(e.ym) && powerTeam(5).includes(e.h);
     case 'gift': return short(e.ref, 80) && !!e.ref;
     default: return ['ok', 'no', 'paid'].includes(e.act) && typeof e.ref === 'string' && e.who in PARENTS && short(e.text, 80);
   }
@@ -1179,7 +1207,7 @@ function okPool(e) {
   if (e.kid !== HOME || !(e.who in PARENTS)) return false;
   switch (e.act) {
     case 'add': return Number.isInteger(e.v) && e.v !== 0 && Math.abs(e.v) <= POOL_MAX && (e.to === 'one' || okKid(e.to));
-    case 'price': return count(e.b, HIGH_MAX) && e.b > 0 && count(e.u, HIGH_MAX);
+    case 'price': return count(e.b, HIGH_MAX) && e.b > 0 && count(e.u, HIGH_MAX) && (e.m == null || (count(e.m, HIGH_MAX) && e.m >= e.b));
     case 'mode': return e.v === 'one' || (e.v === 'own' && !!e.split && typeof e.split === 'object' && !Array.isArray(e.split) && Object.keys(e.split).length > 0 && Object.keys(e.split).length <= 10 && Object.entries(e.split).every(([k, v]) => okKid(k) && count(v, POOL_MAX * 10)));
   }
   return false;
@@ -1202,6 +1230,7 @@ function validEvent(e) {
     case 'gold': return okGold(e);
     case 'pool': return okPool(e);
     case 'prize': return okPrize(e);
+    case 'fresh': return e.kid !== HOME && e.who in PARENTS;
     case 'exam': return SUBS.includes(e.s) && e.who in PARENTS && /^\d{4}-\d\d-\d\d$/.test(e.d) && short(e.name, 40) && (e.v === null || (Number.isFinite(e.v) && e.v >= 20 && e.v <= 85));
     case 'test': return typeof e.unitId === 'string' && Number.isInteger(e.score) && Number.isInteger(e.total) && (e.ng === undefined || (Array.isArray(e.ng) && e.ng.length <= 60 && e.ng.every(k => typeof k === 'string' && k.length <= 80)));
     case 'lesson': case 'step': return typeof e.unitId === 'string';
@@ -1272,10 +1301,14 @@ function withVer(list) {
     const ver = (e.sid && sid.get(id(e, u))) || dev.get(`${e.dev}|${u}`); return ver > 1 ? { ...e, ver } : e;
   });
 }
-/** できごとの列から、その子の状態を作り直す。each(できごと, 結果) で途中も見られる */
+/** 「はじめからにする」（fresh）の後にも残す記録：名前と学年、設定、プールとシーズンの金額、ランクのお祝いの承認（二重に渡さないため） */
+const KEEP = ['kid', 'set', 'prize', 'fresh'];
+/** できごとの列から、その子の状態を作り直す。fresh より前の学習・ゴールド・強化・ランクは数えない（記録は消さない。古い端末が後から送ってきても、時刻が前なら数えない）。each(できごと, 結果) で途中も見られる */
 function replay(kidId, events, each) {
   const kid = newKid({ id: kidId, name: '？', entry: 2026, color: 'sky' });
-  for (const e of withVer(events.filter(e => e.kid === kidId).sort(byTime))) { const out = applyEvent(kid, e); each?.(e, out, kid); }
+  const list = withVer(events.filter(e => e.kid === kidId).sort(byTime)), at = list.findLastIndex(e => e.type === 'fresh');
+  if (at >= 0) { kid.fresh = list[at].at; goldCut(kid, list.slice(0, at), list); }
+  for (const [i, e] of list.entries()) { if (i < at && !KEEP.includes(e.type)) { kid.cnt = (kid.cnt || 0) + 1; continue; } const out = applyEvent(kid, e); each?.(e, out, kid); }
   return kid;
 }
 const kidIds = events => [...new Set(events.filter(e => e.type === 'kid').map(e => e.kid))];
@@ -1719,7 +1752,7 @@ let pending = false;
 /** 記録帳から、全員の今の状態を作り直す */
 function rebuild() {
   const all = book.log.events(), old = store.state.kids, ids = [...new Set([...old.map(k => k.id), ...kidIds(all)])];
-  store.state.kids = ids.map(id => { const was = old.find(k => k.id === id), k = replay(id, all); if (was && (was.cnt || 0) > k.cnt) return was; k.today = was?.today || null; return k; }).filter(k => !k.gone);
+  store.state.kids = ids.map(id => { const was = old.find(k => k.id === id), k = replay(id, all); if (was && (was.cnt || 0) > k.cnt) return was; k.today = was && was.fresh === k.fresh ? was.today || null : null; return k; }).filter(k => !k.gone);
   if (app.kid) app.kid = store.state.kids.find(k => k.id === app.kid.id) || null; pending = false; settle(); save();
 }
 /** ほかの端末の記録が届いた時。学習の途中なら、終わってから当てはめる */
@@ -1728,6 +1761,8 @@ function arrived() {
   rebuild(); const v = document.documentElement.dataset.view, typing = [...document.querySelectorAll('input:not([type=radio]),textarea')].some(i => i.value && i.type !== 'password');
   if (v === 'parent' && !typing) { const y = scrollY; go(...last).then(() => scrollTo(0, y)); } else if (v === 'gold' || v === 'map') { if (!document.querySelector('.modal')) go(v); } else if (v === 'home' || v === 'who') go(app.kid || v === 'who' ? v : 'who'); else if (v === 'setup' && store.state.kids.length) go('who'); else if (v === 'parent') toast('新しい記録が届きました。画面を切りかえると出ます');
 }
+/** 全員を、はじめからにする。記録は消さず、「ここから数える」という印だけを足す。名前・設定・プールの金額は残る */
+function restart(who) { book.log.add(store.state.kids.map(k => makeEvent(store.state.device, k.id, 'fresh', { who }))); rebuild(); return book.sync.run(); }
 async function wipe() { clearTimeout(timer); store.reset(); startSync(); await book.log.clear(); app.kid = null; }
 const backupText = () => store.exportText(book.log.events());
 function restore(text) { const ev = store.importText(text); book.log.add(ev); rebuild(); }
@@ -1783,7 +1818,7 @@ function modal(html, buttons) {
   });
 }
 
-return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, hear, emit, settle, emitPool, addKid, wipe, backupText, restore, getData, loadKid, audioSet, useAudio, setAudio, audioRows, audioActs, loadStrokes, view, go, $, acts, toast, modal };
+return { store, app, parentOnly, root, today, low, L, save, book, openBook, connect, hear, emit, settle, emitPool, addKid, restart, wipe, backupText, restore, getData, loadKid, audioSet, useAudio, setAudio, audioRows, audioActs, loadStrokes, view, go, $, acts, toast, modal };
 })();
 const mjs_ui_art_js = (() => {
 // キャラクターと絵。すべて自作の SVG。
@@ -2594,16 +2629,16 @@ const mjs_ui_battle_js = (() => {
 // たたかいの絵と、おまけシーン、ヒーローの画面。決まりは core/hero.js、名前とお話は core/story.js。
 //   人物の絵は app/art/*.webp（画像生成 AI の Higgsfield で作ったものを tools/art-cut.py で切りぬいた）。敵のロボット・背景は手元の FLUX.2 klein で作り、tools/art-icon.py でぬいた。光・わざは、ここの SVG
 const { app, emit, view, go, hear, L, low, $, acts, modal, today } = mjs_ui_app_js;
-const { ICON, coin, top, src, pic } = mjs_ui_art_js;
+const { ICON, top, src, pic } = mjs_ui_art_js;
 const { play } = mjs_ui_sfx_js;
 const { renderText } = mjs_core_text_js;
-const { heroInfo, heroFor, teamFor, teamReady, peekHero, nextPart, raceTarget, foeFor, PART_COST, STAGE_LV, HELPER, HERO_OF } = mjs_core_hero_js;
+const { heroInfo, heroFor, teamFor, teamReady, peekHero, raceTarget, foeFor, STAGE_LV, HELPER, HERO_OF } = mjs_core_hero_js;
 const { CAST, FOE_NAME, sceneFor } = mjs_core_story_js;
 const { subjectsFor } = mjs_core_content_js;
 const { nextLesson, raceStep } = mjs_core_path_js;
 const { TIER_NAME, rankGoal } = mjs_core_rank_js;
 const { SUBJECTS } = mjs_core_content_js;
-const { boostOf } = mjs_core_gold_js;
+const { boostOf, goldInfo } = mjs_core_gold_js;
 const { boostKind } = mjs_core_boost_js;
 
 /** たたかいの演出を出すか（親の設定） */
@@ -2627,8 +2662,8 @@ const MOTIF = {
 };
 /** 進化の段ごとの絵。1段目は id のまま、2・3段目は id-2・id-3。ブースト中は、その後に -b1〜-b4 */
 const art = (id, stage = 1, boost = 0) => `${stage > 1 && CAST[id].stages ? `${id}-${stage}` : id}${boost && CAST[id].stages ? `-b${boost}` : ''}`;
-/** 育った姿に、今のブーストを足したもの。画面に出すヒーローは、いつもこれを使う */
-const heroInfoNow = (kid, id) => ({ ...heroInfo(kid, id), boost: boostOf(kid, today()) });
+/** 育った姿に、今のブースト（ゴールドの強化）を足したもの。かしコインの強化は 2026-12-27 にやめたので、part はいつも0。画面に出すヒーローは、いつもこれを使う */
+const heroInfoNow = (kid, id) => ({ ...heroInfo(kid, id), part: 0, boost: boostOf(kid, today(), id) });
 /** ブーストの種類（月）ごとの、まわりを飛ぶ形 */
 const BIT = {
   1: '<circle r="4"/><path d="M0-9v3M0 6v3M-9 0h3M6 0h3M-6-6l2 2M4 4l2 2M6-6l-2 2M-4 4l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>', 2: '<path d="M0-9L5-2L2 9H-2L-5-2z"/>', 3: '<path d="M-8 4a8 8 0 0116 0" fill="none" stroke="#e8588b" stroke-width="3"/><path d="M-5 4a5 5 0 0110 0" fill="none" stroke="#e0a000" stroke-width="3"/><path d="M-2 4a2 2 0 014 0" fill="none" stroke="#1b83d6" stroke-width="3"/>',
@@ -2657,7 +2692,7 @@ function heroFig(id, { stage = 1, part = 0, flip = false, boost = 0, ym = today(
 }
 /** 進化した時：前のすがたから、新しいすがたへ（1秒以内） */
 const evoNews = () => news.hero.find(u => u.evolved);
-const evoScene = u => `<div class="evo" style="--hc:${CAST[u.id].c}" role="img" aria-label="${castName(u.id)} ${L('しんか', '進化')}"><span class="was">${heroFig(u.id, { stage: u.stage - 1, boost: boostOf(app.kid, today()) })}</span><svg class="to" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l9 8-9 8zM12 4l9 8-9 8z" fill="#f0a400"/></svg><span class="now"><svg class="flash" viewBox="-100 -100 200 200" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<path d="M-6-40L0-98L6-40z" transform="rotate(${30 * i})" fill="#ffd34d"/>`).join('')}</svg>${heroFig(u.id, { stage: u.stage, boost: boostOf(app.kid, today()) })}</span></div>`;
+const evoScene = u => `<div class="evo" style="--hc:${CAST[u.id].c}" role="img" aria-label="${castName(u.id)} ${L('しんか', '進化')}"><span class="was">${heroFig(u.id, { stage: u.stage - 1, boost: boostOf(app.kid, today(), u.id) })}</span><svg class="to" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l9 8-9 8zM12 4l9 8-9 8z" fill="#f0a400"/></svg><span class="now"><svg class="flash" viewBox="-100 -100 200 200" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<path d="M-6-40L0-98L6-40z" transform="rotate(${30 * i})" fill="#ffd34d"/>`).join('')}</svg>${heroFig(u.id, { stage: u.stage, boost: boostOf(app.kid, today(), u.id) })}</span></div>`;
 const SHIELD = `<svg viewBox="0 -4 100 104" aria-hidden="true"><g class="shield"><path d="M50 0L92 24V72L50 98L8 72V24z" fill="#bfe6ff" opacity=".55"/><path d="M50 0L92 24V72L50 98L8 72V24z" fill="none" stroke="#3b8fc4" stroke-width="4"/></g></svg>`;
 /** 敵がいる場所（背景） */
 const PLACE = { kazu: 'sansu', katachi: 'sansu', moji: 'kokugo', yomi: 'kokugo', naze: 'rika', fushigi: 'rika', doko: 'shakai', itsu: 'shakai', abc: 'eigo', kiku: 'eigo', wasure: 'other', ukkari: 'other', moyan: 'other' };
@@ -2717,18 +2752,15 @@ const racePlan = kid => { const s = raceStep(kid, app.content); return s && { fr
 
 /* ---- ヒーローの画面 ---- */
 view('heroes', (el, { show } = {}) => {
-  const kid = app.kid, card = id => {
-    const i = heroInfoNow(kid, id), c = CAST[id], p = nextPart(kid, id), s = Object.keys(HERO_OF).find(s => HERO_OF[s] === id);
+  const kid = app.kid, gold = goldInfo(kid, today()).on, card = id => {
+    const i = heroInfoNow(kid, id), c = CAST[id], up = id !== HELPER && gold;
     return `<section class="card hcard" data-h="${id}" style="--c:${c.c}"><div class="hpic">${show === id ? battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }) : heroFig(id, i)}</div><div class="hinf"><h2>${c.n}　<small>Lv ${i.lv}</small></h2><p class="stg">${[1, 2, 3].map(n => `<i class="${n <= i.stage ? 'on' : ''}">★</i>`).join('')} ${stageName(id, i.stage)}</p>${xpBar(i)}<p class="small">${i.stage < 3 ? L(`Lv ${STAGE_LV[i.stage]}で しんか`, `Lv ${STAGE_LV[i.stage]}で進化`) : L('さいごの すがた', '最終の姿')}</p><p>${L(c.g1, renderText(c.g5))}</p>
-      <ul class="partl">${c.parts.map((x, n) => `<li class="${n < i.part ? 'on' : ''}"><span>${n < i.part ? ICON.check : n + 1}</span>${L(x[0], renderText(x[1]))}${n < i.part ? '' : `<small>${coin}${PART_COST[n]}</small>`}</li>`).join('')}</ul>
-      <div class="btns"><button class="btn" data-act="try" data-id="${id}">${L('わざを みる', 'わざを見る')}</button>${p ? `<button class="btn main" data-act="buy" data-id="${id}" ${p.ok ? '' : 'disabled'}>${p.ok ? `${coin}${p.cost} ${L('で つよくする', 'で強化')}` : L(`あと ${p.cost - kid.coins}まい`, `あと${p.cost - kid.coins}枚`)}</button>` : `<b class="full">${L('ぜんぶ そろった！', '全部そろった！')}</b>`}</div></div></section>`;
+      ${up ? `<p class="small">${L('こんげつの ブースト', '今月のブースト')} <b>${i.boost}</b> / 4</p>` : ''}
+      <div class="btns"><button class="btn" data-act="try" data-id="${id}">${L('わざを みる', 'わざを見る')}</button>${up ? `<button class="btn main" data-act="gold">${ICON.bolt}${L('ゴールドで ブースト', 'ゴールドでブースト')}</button>` : ''}</div></div></section>`;
   };
-  el.innerHTML = `${top(L('ヒーロー', 'ヒーロー'))}<div class="page"><div class="hhead"><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span><p class="small">${L('コインは レッスンを おわると もらえるよ。つよくなると わざが はでに なるよ。もんだいは かわらないよ。', 'かしコインはレッスンを終えるともらえる。強くなるとわざが派手になる（問題は変わらない）。')}</p></div><div class="hgrid">${teamFor(app.grade).map(card).join('')}</div></div>`;
+  el.innerHTML = `${top(L('ヒーロー', 'ヒーロー'))}<div class="page"><div class="hhead"><p class="small">${gold ? L('レベルは べんきょうで、ブーストは ゴールドで あがるよ。もんだいは かわらないよ。', 'レベルは勉強で、ブーストはゴールドで上がる（問題は変わらない）。') : L('べんきょうすると レベルが あがるよ。もんだいは かわらないよ。', '勉強するとレベルが上がる（問題は変わらない）。')}</p></div><div class="hgrid">${teamFor(app.grade).map(card).join('')}</div></div>`;
   if (show) el.querySelector(`[data-h="${show}"]`)?.scrollIntoView({ block: 'center' });
-  acts(el, { back: () => go('home'), try: b => { const id = b.dataset.id; $(el, `[data-h="${id}"] .hpic`).innerHTML = battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }); play('hit', { id }, .1); },
-    buy: async b => { const id = b.dataset.id, p = nextPart(kid, id); if (!p?.ok) return; const x = CAST[id].parts[p.lv - 1];
-      if (!(await modal(`<div class="hpic">${heroFig(id, { ...heroInfoNow(kid, id), part: p.lv })}</div><h2>${L(`${x[0]}に する？`, `「${renderText(x[1])}」に強化する？`)}</h2><p>${coin} ${p.cost}${L('まい つかうよ。のこりは', '枚使います。残りは')} ${kid.coins - p.cost}${L('まい。', '枚。')}</p>`, [{ t: L('やめる', 'やめる'), v: false }, { t: L('する！', '強化する'), v: true, cls: 'main' }]))) return;
-      if (!nextPart(kid, id)?.ok || nextPart(kid, id).lv !== p.lv) return; emit(kid, 'buy', { hero: id, lv: p.lv, cost: p.cost }); play('coin', { n: 3 }); play('boost', { level: p.lv }, .3); const y = scrollY; go('heroes', { show: id }).then(() => scrollTo(0, y)); } });
+  acts(el, { back: () => go('home'), try: b => { const id = b.dataset.id; $(el, `[data-h="${id}"] .hpic`).innerHTML = battle(kid, { hero: id, foe: 'kazu', act: 'hit', from: 1, to: .4, big: true }); play('hit', { id }, .1); }, gold: () => go('gold') });
 });
 
 return { fx, castName, heroPic, news, heroInfoNow, facePic, heroFig, evoNews, evoScene, foeFig, battle, bossTeam, isTeam, levelNews, kingLine, kingNews, nextFoe, omake, omakeCard, kingCard, racePlan };
@@ -2794,25 +2826,28 @@ const mjs_ui_gold_js = (() => {
 // かしコインゴールド・ブースト・ハイレベルの画面：ホームの札、レッスンの終わりの知らせ、子のゴールドの画面、親の承認と金額。決まりは core/gold.js・boost.js・high.js
 const { play } = mjs_ui_sfx_js;
 const { book, app, store, save, emit, emitPool, settle, view, go, L, acts, today, modal, toast, $, parentOnly } = mjs_ui_app_js;
-const { ICON, top, pic, coin, mascot } = mjs_ui_art_js;
-const { heroFig, heroInfoNow } = mjs_ui_battle_js;
+const { ICON, top, pic, mascot } = mjs_ui_art_js;
+const { heroFig, heroInfoNow, castName } = mjs_ui_battle_js;
 const { esc } = mjs_core_text_js;
 const { PARENTS, replay, dayOf } = mjs_core_log_js;
-const { goldInfo, goldSigns, goldAsks, stepYen, highPrice, canBack, askTrouble, monthCap, capFor, yearFor, boostOf, YEAR_MAX, STEPS, goldBar } = mjs_core_gold_js;
-const { restOf, poolLow, HIGH_MAX, POOL_MAX, HIGH_COIN, HIGH_STEPS } = mjs_core_pool_js;
+const { powerTeam, goldInfo, goldSigns, goldAsks, stepYen, highPrice, canBack, askTrouble, monthCap, capFor, yearFor, boostOf, YEAR_MAX, STEPS, goldBar } = mjs_core_gold_js;
+const { restOf, poolLow, HIGH_MAX, POOL_MAX, HIGH_STEPS } = mjs_core_pool_js;
 const { partStage, highOpen, highList, newSteps } = mjs_core_high_js;
 const { boostKind, BOOST_FORM } = mjs_core_boost_js;
-const { NEW_FROM, NEW_TO, YEAR_FROM, TRY_MONTHS, isNew, isTry, monthDays } = mjs_core_year_js;
-const { teamFor } = mjs_core_hero_js;
+const { NEW_FROM, NEW_TO, YEAR_FROM, TRY_MONTHS, isNew, isTry } = mjs_core_year_js;
+const { subjectsFor } = mjs_core_content_js;
 const { prizeFor, prizeSum, heldDays, PRIZE_DAYS, PRIZE_MAX, PRIZE_EXAMPLE } = mjs_core_prize_js;
 const { TIER_NAME, rankInfo } = mjs_core_rank_js;
-const { addDays } = mjs_core_dates_js;
+const { addDays, gradeOf } = mjs_core_dates_js;
 
 /** 金塊か金のコイン */
 const goldPic = bar => pic(bar ? 'ingot' : 'gold-coins', 'gd');
 const N = n => n.toLocaleString('ja-JP'), yen = n => `${N(n)}${L('えん', '円')}`, NAME = 'かしコインゴールド', sm = d => `${+d.slice(5, 7)}/${+d.slice(8)}`, mon = ym => `${+ym.slice(5, 7)}${L('がつ', '月')}`;
 const bar = (n, max) => `<span class="track gdt"><i style="width:${max ? Math.min(100, n / max * 100) : 0}%"></i></span>`;
 const kindName = ym => { const k = boostKind(ym); return L(`${k.n} ブースト`, `${k.k}のブースト`); };
+
+/** 節目1つで強化できる回数（教科の数） */
+const subs = grade => subjectsFor(grade).length;
 
 /** この端末の前の記録のうち、一番後の時刻 */
 const lastAt = kid => book.log.events(kid.id).filter(e => e.dev === store.state.device).at(-1)?.at;
@@ -2822,7 +2857,6 @@ function asOf(kid, day) { const l = book.log.events(kid.id).filter(e => dayOf(e)
 /** 節目に着いていたら、記録に残す（子の端末だけ）。返り値は、新しく着いた節目 [{ ym, k, yen }] */
 function goldCheck(kid) {
   const out = []; if (parentOnly) return out;
-  for (const x of kid.pool?.got || []) if (!x.dup && x.want > 0 && !x.y && !kid.gold?.gift?.[x.ref]) emit(kid, 'gold', { act: 'gift', ref: x.ref }); // 決まる前にプールがなくなった時は、かわりにかしコイン
   for (const { old, ...e } of newSteps(kid, app.content, today(), d => asOf(kid, d))) { emit(kid, 'gold', e); for (let k = old + 1; k <= e.s; k++) out.push({ ym: e.ym, k, yen: stepYen(e.c, k) }); }
   return out;
 }
@@ -2830,7 +2864,7 @@ function goldCheck(kid) {
 async function highDone(kid, r) {
   if (!r.high?.y) return; const find = () => kid.pool.got.find(x => x.ref === r.high.ref), end = Date.now() + 5000;
   for (let i = 0; i < 3 && !find() && store.state.link && Date.now() < end; i++) { await Promise.race([book.sync.run(), new Promise(f => setTimeout(f, end - Date.now()))]); settle(); }
-  const x = find(); r.high.add = x?.y || 0; r.high.wait = !x; if (x && !x.y && !x.dup) r.gift = HIGH_COIN;
+  const x = find(); r.high.add = x?.y || 0; r.high.wait = !x; if (x && !x.y && !x.dup) r.gift = 1; // 決まる前にプールがなくなった
 }
 /** レッスンの終わりにふえたゴールド { add, why } */
 function goldGot(r) { const s = (r.steps || []).filter(x => x.yen), add = s.reduce((t, x) => t + x.yen, 0) + (r.high?.add || 0); return add ? { add, steps: s, high: r.high } : null; }
@@ -2842,16 +2876,19 @@ function goldNews(kid, r) {
 /** レッスンの終わり：えらぶ番と、ハイレベルが開いた知らせ */
 function stepNews(kid, r) {
   const i = goldInfo(kid, today()), open = i.on && i.now.parts.some(p => p.st === 'open' && p.yen), done = (r.steps || []).some(s => s.k === STEPS && s.ym === i.now.ym);
-  return `${r.high?.wait ? `<p class="lead">${WAITING()}</p>` : r.gift ? `<p class="lead">${L(`いまは ゴールドの ない ハイレベル。かわりに かしコイン ＋${r.gift}！`, `今はゴールドなしのハイレベル。かわりに、かしコイン＋${r.gift}！`)}</p>` : ''}${open ? `<div class="gdturn"><p><b>${L('きみが えらぶ ばん！', '選ぶ番だよ！')}</b> ${L('もらう？ ブーストする？', 'もらう？ それともブーストする？')}</p><button class="btn main" data-choose>${ICON.bolt}${L('えらびに いく', '選びに行く')}</button></div>` : ''}${done ? `<p class="lead">${highOpen(kid, app.content, today()) ? L('こんげつの ぶん、ぜんぶ おわり！ ハイレベルが ひらいたよ！', '今月の分、全部終わり！ ハイレベルが開いた！') : L('こんげつの ぶん、ぜんぶ おわり！ つぎは しあげの ふくしゅうだよ。', '今月の分、全部終わり！ 次は仕上げの復習だよ。')}</p>` : ''}`;
+  return `${r.high?.wait ? `<p class="lead">${WAITING()}</p>` : r.gift ? `<p class="lead">${L('いまは ゴールドの ない ハイレベルだったよ。クリア すごい！', '今はゴールドなしのハイレベル。それでもクリア、すごい！')}</p>` : ''}${open || i.power.left ? `<div class="gdturn"><p><b>${L('きみが えらぶ ばん！', '選ぶ番だよ！')}</b> ${open ? L('もらう？ ブーストする？', 'もらう？ それともブーストする？') : L('だれを ブーストする？', 'だれをブーストする？')}</p><button class="btn main" data-choose>${ICON.bolt}${L('えらびに いく', '選びに行く')}</button></div>` : ''}${done ? `<p class="lead">${highOpen(kid, app.content, today()) ? L('こんげつの ぶん、ぜんぶ おわり！ ハイレベルが ひらいたよ！', '今月の分、全部終わり！ ハイレベルが開いた！') : L('こんげつの ぶん、ぜんぶ おわり！ つぎは しあげの ふくしゅうだよ。', '今月の分、全部終わり！ 次は仕上げの復習だよ。')}</p>` : ''}`;
 }
 /** ホームの札。親が金額を入れるまでは出さない */
 function goldCard(kid) {
   const i = goldInfo(kid, today()); if (!i.on || !(i.now.cap || i.now.sum || i.pool || i.wait)) return ''; const open = i.now.parts.some(p => p.st === 'open' && p.yen); // 4月に本番の金額を入れるまでも出ない
-  const t = open ? L('きみが えらぶ ばん！', '選ぶ番だよ！') : i.pool ? L(`${yen(i.pool)}を まとめて もらえるよ`, `${yen(i.pool)}をまとめてもらえるよ`) : i.wait ? L('おうちの ひとの へんじまち', 'おうちの人の返事待ち') : L(`こんげつ ${yen(i.now.sum)}`, `今月 ${yen(i.now.sum)}`);
-  return `<button class="card heroes gdcard${open || i.pool ? ' call' : ''}" data-act="gold">${goldPic(goldBar(i.now.sum || i.pool))}<span><b>${NAME}</b><small>${t}</small>${i.now.cap ? pips(i.now.level) : ''}</span></button>`;
+  const left = i.power.left, t = open ? L('きみが えらぶ ばん！', '選ぶ番だよ！') : left ? L(`あと ${left}かい ブースト できるよ！`, `あと${left}回ブーストできるよ！`) : i.pool ? L(`${yen(i.pool)}を まとめて もらえるよ`, `${yen(i.pool)}をまとめてもらえるよ`) : i.wait ? L('おうちの ひとの へんじまち', 'おうちの人の返事待ち') : L(`こんげつ ${yen(i.now.sum)}`, `今月 ${yen(i.now.sum)}`);
+  return `<button class="card heroes gdcard${open || left || i.pool ? ' call' : ''}" data-act="gold">${goldPic(goldBar(i.now.sum || i.pool))}<span><b>${NAME}</b><small>${t}</small>${i.now.cap ? useBar(i.power) : ''}</span></button>`;
 }
 /** ブーストの段（4つのいなずま） */
 const pips = n => `<span class="pips" role="img" aria-label="${L('ブースト', 'ブースト')} ${n} / ${STEPS}">${Array.from({ length: STEPS }, (_, k) => `<i class="${k < n ? 'on' : ''}">${ICON.bolt}</i>`).join('')}</span>`;
+
+/** 今月のブーストの回数（全員マックスまで） */
+const useBar = p => { const t = p.total || subs(app.grade) * STEPS; return `<span class="gduse" role="img" aria-label="ブースト ${p.used} / ${t}">${ICON.bolt}<b>${p.used}</b> / ${t}</span>`; };
 
 /* ---- ハイレベル ---- */
 const WAITING = () => L('ゴールドは いま かくにんちゅうだよ。きまったら ここに でるよ。', 'ゴールドは確認中だよ。決まったら画面に出るよ。');
@@ -2862,15 +2899,20 @@ function poolLine(kid) {
 }
 /** 1つの額（ゴールドがない時は、かわりのごほうび）と、プールの残り */
 function highTag(kid) {
-  const T = today(), ym = T.slice(0, 7), i = goldInfo(kid, T), p = highPrice(kid, ym, i.level), h = i.now.high;
-  return `<p class="hitag">${p.now ? `${L('クリアで', 'クリアで')} <b>${yen(p.now)}</b>` : `<b class="no">${L('いまは ゴールドなし', '今はゴールドなし')}</b><span>${coin} ${L(`クリアで かしコイン ＋${HIGH_COIN}`, `クリアで、かしコイン＋${HIGH_COIN}`)}</span>`}${h.yen ? `<small>${L(`こんげつ もらえる ぶん ${yen(h.yen)}`, `今月たまった分 ${yen(h.yen)}`)}</small>` : ''}</p>${h.wait ? `<p class="small">${WAITING()}</p>` : ''}${poolLine(kid)}`;
+  const T = today(), ym = T.slice(0, 7), i = goldInfo(kid, T), p = highPrice(kid, ym, i.power), h = i.now.high;
+  return `<p class="hitag">${p.now ? `${L('クリアで', 'クリアで')} <b>${yen(p.now)}</b>` : `<b class="no">${L('いまは ゴールドなし', '今はゴールドなし')}</b><span>${L('ちょうせんは できるよ', '挑戦はできるよ')}</span>`}${h.yen ? `<small>${L(`こんげつ もらえる ぶん ${yen(h.yen)}`, `今月たまった分 ${yen(h.yen)}`)}</small>` : ''}</p>${h.wait ? `<p class="small">${WAITING()}</p>` : ''}${poolLine(kid)}`;
 }
 /** ホームとマップの札。今月の分と「しあげのふくしゅう」が終わると出る */
 function highCard(kid) {
   const T = today(); if (!isNew(T) || !highOpen(kid, app.content, T)) return ''; const n = highList(kid, app.content, T).length, i = goldInfo(kid, T), can = i.on && canBack(i).length;
-  return `<section class="card hicard"><div class="hih">${ICON.bolt}<div><h2>${L('ハイレベル', 'ハイレベル')}</h2><p class="small">${L('むずかしい 3もん。ぜんぶ できたら クリア！', '難しい3問。全部できたらクリア！')}</p></div></div>${highTag(kid)}${n ? `<button class="btn main big wide" data-act="high">${L('ちょうせんする', '挑戦する')}</button>` : `<p>${L('いま できる ぶんは ぜんぶ やったよ。また こんど！', '今できる分は全部やったよ。また今度！')}</p>`}${can && i.level < STEPS ? `<button class="btn wide" data-act="gold">${ICON.back}${L('ゴールドを もどして ブースト', 'ゴールドをもどしてブースト')}</button>` : ''}</section>`;
+  return `<section class="card hicard"><div class="hih">${ICON.bolt}<div><h2>${L('ハイレベル', 'ハイレベル')}</h2><p class="small">${L('むずかしい 3もん。ぜんぶ できたら クリア！', '難しい3問。全部できたらクリア！')}</p></div></div>${highTag(kid)}${n ? `<button class="btn main big wide" data-act="high">${L('ちょうせんする', '挑戦する')}</button>` : `<p>${L('いま できる ぶんは ぜんぶ やったよ。また こんど！', '今できる分は全部やったよ。また今度！')}</p>`}${can ? `<button class="btn wide" data-act="gold">${ICON.back}${L('ゴールドを もどして ブースト', 'ゴールドをもどしてブースト')}</button>` : ''}</section>`;
 }
 
+/** 「はじめからにする」の後、子に1回だけ伝える（この端末で1回） */
+function freshIntro(kid) {
+  const seen = store.state.freshSeen ||= {}; if (!kid.fresh || seen[kid.id] === kid.fresh) return false; seen[kid.id] = kid.fresh; save();
+  modal(`${mascot('cheer', kid.color)}<h2>${L('さいしょから スタート！', '最初からスタート！')}</h2><p>${L('べんきょうも ヒーローも、ここから あたらしく はじまるよ。', '勉強もヒーローも、ここから新しく始まるよ。')}</p><p>${L('もらえるのは ゴールドだけに なったよ。ゴールドで、すきな ヒーローを ブースト できるよ。', 'もらえるのはゴールドだけになったよ。ゴールドで、好きなヒーローをブーストできるよ。')}</p>`, [{ t: L('わかった！', 'わかった！'), v: 0, cls: 'main' }]); return true;
+}
 /** 前の版で学習していた子に、月の量が変わったことを1回だけ伝える（この端末で1回） */
 function lightIntro(kid) {
   const seen = store.state.lightSeen ||= {}; if (!isTry(today()) || !kid.v4 || seen[kid.id]) return false; seen[kid.id] = today(); save();
@@ -2879,36 +2921,37 @@ function lightIntro(kid) {
 /* ---- ブーストがきれた ---- */
 /** 月が替わって初めてホームを開いた時の、短い場面。この端末で1回だけ */
 function boostEnd(kid) {
-  const T = today(); if (!isNew(T)) return; const last = addDays(T.slice(0, 7) + '-01', -1).slice(0, 7), seen = store.state.boostSeen ||= {}; if (last < NEW_FROM || seen[kid.id] >= last) return; const i = goldInfo(kid, T), m = i.months.find(m => m.ym === last), lv = m?.level || 0; seen[kid.id] = last; save(); if (!lv) return;
-  const id = teamFor(app.grade)[0], h = heroInfoNow(kid, id);
-  modal(`<div class="bend" style="--hc:${boostKind(last).c}"><span class="was">${heroFig(id, { ...h, boost: lv, ym: last })}</span><span class="now">${heroFig(id, { ...h, boost: 0 })}</span></div><h2>${L('ブーストが きれた！', 'ブーストがきれた！')}</h2><p>${L(`${mon(last)}の ${kindName(last)}は おしまい。いつもの すがたに もどったよ。`, `${mon(last)}の${kindName(last)}は終わり。いつもの姿にもどったよ。`)}</p><p>${L(`こんげつは ${kindName(T)}！`, `今月は「${kindName(T)}」だ！`)}</p>${i.pool ? `<p class="lead">${L(`ためた ぶんと あわせて ${yen(i.pool)}を もらえるよ。`, `ためた分など、合わせて${yen(i.pool)}をもらえるよ。`)}</p>` : ''}`, [{ t: L('とじる', '閉じる'), v: 0, cls: i.pool ? '' : 'main' }, ...(i.pool ? [{ t: L('ゴールドを みる', 'ゴールドを見る'), v: 1, cls: 'main' }] : [])]).then(v => { if (v) go('gold'); });
+  const T = today(); if (!isNew(T) || freshIntro(kid)) return; const last = addDays(T.slice(0, 7) + '-01', -1).slice(0, 7), seen = store.state.boostSeen ||= {}; if (last < NEW_FROM || seen[kid.id] >= last) return; const i = goldInfo(kid, T), by = Object.entries(i.months.find(m => m.ym === last)?.power.by || {}).sort((a, b) => b[1] - a[1]); seen[kid.id] = last; save(); if (!by.length) return;
+  const [id, lv] = by[0], h = heroInfoNow(kid, id);
+  modal(`<div class="bend" style="--hc:${boostKind(last).c}"><span class="was">${heroFig(id, { ...h, boost: lv, ym: last })}</span><span class="now">${heroFig(id, { ...h, boost: 0 })}</span></div><h2>${L('ブーストが きれた！', 'ブーストがきれた！')}</h2><p>${L(`${mon(last)}の ${kindName(last)}は おしまい。${by.map(([h]) => castName(h)).join('、')}は、いつもの すがたに もどったよ。`, `${mon(last)}の${kindName(last)}は終わり。${by.map(([h]) => castName(h)).join('、')}は、いつもの姿にもどったよ。`)}</p><p>${L(`こんげつは ${kindName(T)}！`, `今月は「${kindName(T)}」だ！`)}</p>${i.pool ? `<p class="lead">${L(`ためた ぶんと あわせて ${yen(i.pool)}を もらえるよ。`, `ためた分など、合わせて${yen(i.pool)}をもらえるよ。`)}</p>` : ''}`, [{ t: L('とじる', '閉じる'), v: 0, cls: i.pool ? '' : 'main' }, ...(i.pool ? [{ t: L('ゴールドを みる', 'ゴールドを見る'), v: 1, cls: 'main' }] : [])]).then(v => { if (v) go('gold'); });
 }
 
 /* ---- 子のゴールドの画面 ---- */
 const ASK = { wait: () => L('おうちの ひとに きいて いるよ', 'おうちの人の返事待ち'), ok: () => L('いいよ！ もうすぐ キッズバンクに はいるよ', '承認されたよ。もうすぐキッズバンクに入るよ'), paid: () => L('キッズバンクに はいったよ', 'キッズバンクに入金ずみ'), no: () => L('こんかいは みおくり。ゴールドは もどったよ', '今回は見送り。その分は元に戻ったよ') };
-const BACK = { wait: ASK.wait, ok: () => L('いいよ！ ブーストが あがったよ', '承認されたよ。ブーストが上がった！'), paid: () => L('いいよ！ ブーストが あがったよ', '承認されたよ。ブーストが上がった！'), no: () => L('こんかいは みおくり。そのままだよ', '今回は見送り。もらった分はそのまま') };
+const BACK = { wait: ASK.wait, ok: () => L('いいよ！ もどした ぶんで ブースト できるよ', '承認されたよ。もどした分でブーストできる！'), paid: () => L('いいよ！ もどした ぶんで ブースト できるよ', '承認されたよ。もどした分でブーストできる！'), no: () => L('こんかいは みおくり。そのままだよ', '今回は見送り。もらった分はそのまま') };
 const itemName = k => k === 'old' ? L('まえに ためた ぶん', '前にためた分') : k.endsWith('h') ? L(`${mon(k)}の ハイレベル`, `${mon(k)}のハイレベル`) : L(`${mon(k)}の ふしめ ${k.at(-1)}`, `${mon(k)}の節目${k.at(-1)}`);
 const PART = { lock: () => L('まだ', 'まだ'), open: () => L('えらぶ', '選ぶ'), keep: () => L('ためた', 'ためた'), wait: () => L('へんじまち', '返事待ち'), got: () => L('もらった', 'もらった'), coming: () => L('もどす へんじまち', 'もどす返事待ち') };
 view('gold', el => {
   const kid = app.kid, T = today(), ym = T.slice(0, 7); goldCheck(kid); const i = goldInfo(kid, T); if (!i.on) { queueMicrotask(() => go('home')); return; }
-  const x = i.now, p = x.cap ? partStage(kid, app.content, ym, T) : null, open = x.parts.filter(p => p.st === 'open' && p.yen), pick = open[0], lv = i.level, id = teamFor(app.grade)[0], h = heroInfoNow(kid, id), k = boostKind(ym), price = n => highPrice(kid, ym, n).y, hw = x.high.wait, back = canBack(i), coming = x.parts.some(p => p.st === 'coming'), canAsk = pick && pick.yen <= i.room && i.left >= pick.yen;
+  const x = i.now, p = x.cap ? partStage(kid, app.content, ym, T) : null, open = x.parts.filter(p => p.st === 'open' && p.yen), pick = open[0], pw = i.power, sub = subs(app.grade), total = pw.total || sub * STEPS, team = powerTeam(pw.n || sub), id = team.find(h => (pw.by[h] || 0) < STEPS) || team[0], h = heroInfoNow(kid, id), k = boostKind(ym), price = n => highPrice(kid, ym, { used: n, total }).y, hw = x.high.wait, back = canBack(i), coming = x.parts.some(p => p.st === 'coming'), canAsk = pick && pick.yen <= i.room && i.left >= pick.yen;
   const next = p && (x.s >= STEPS ? L('こんげつの ぶん、ぜんぶ おわり！', '今月の分、全部終わり！') : p.fix ? L(`あとは まちがいなおし ${p.fix}もん。なおすと さいごの ふしめだよ。`, `あとはまちがい直し${p.fix}問。直すと最後の節目！`) : L(`つぎの ふしめまで あと ${Math.max(1, p.left)}かい`, `次の節目まであと${Math.max(1, p.left)}回`));
   const row = i.asks.map(a => ({ ...a, S: a.t === 'back' ? BACK : ASK }));
   el.innerHTML = `${top(NAME)}<div class="page narrow gdpage" style="--bc:${k.c};--bs:${k.s}">
     ${i.pool ? `<section class="card gdpool"><div class="gdrow">${goldPic(goldBar(i.pool))}<div><p class="kicker">${L('まとめて もらえるよ', 'まとめてもらえるよ')}</p><p class="big2">${yen(i.pool)}</p></div></div><ul class="plain">${Object.entries(i.lump).map(([k, v]) => `<li><span>${v < 0 ? L('まえに おおく もらった ぶん', '前に多くもらった分') : itemName(k)}</span><b>${yen(v)}</b></li>`).join('')}</ul><button class="btn main wide" data-act="lump">${L('まとめて もらう', 'まとめてもらう')}</button></section>` : ''}
     ${x.cap ? `<section class="card"><h2>${L(`${mon(ym)}の ゴールド`, `${mon(ym)}のゴールド`)}　<small>${L(`ぜんぶで ${yen(x.cap)}`, `全部で${yen(x.cap)}`)}</small></h2><ol class="gdsteps">${x.parts.map(p => `<li class="${p.st}"><i>${p.st === 'lock' ? p.k : p.st === 'keep' ? ICON.bolt : p.st === 'open' ? '！' : ICON.check}</i><b>${yen(p.yen)}</b><small>${PART[p.st]()}</small></li>`).join('')}</ol>${bar(p.n, p.total)}<p class="small">${next}</p>${x.s < STEPS ? `<p class="small">${L(`${mon(ym)}の うちに ついた ふしめの ぶんが もらえるよ。`, `${mon(ym)}のうちに着いた節目の分がもらえるよ。`)}</p>` : ''}${p.redo ? `<p class="small">${L('もんだいが あたらしく なったよ。まえに やった ぶんも、ふしめに はいって いるよ。', '問題が新しくなった単元があるよ。前にやった分も、節目に入っているよ。')}</p>` : ''}</section>` : ''}
-    ${hw ? `<p class="card small">${WAITING()}</p>` : ''}${pick ? `<section class="card gdpick"><h2>${L(`ふしめ ${pick.k}！ どっちに する？`, `節目${pick.k}！ どちらにする？`)}</h2><div class="gdtwo"><button class="gdopt" data-act="take" ${canAsk ? '' : 'disabled'}>${goldPic(goldBar(pick.yen))}<b>${L('もらう', 'もらう')}</b><span>${yen(pick.yen)}</span><small>${L('いま おこづかいに する', '今、おこづかいにする')}</small></button><button class="gdopt boost" data-act="keep"><span class="gdhero">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + 1) })}</span><b>${L('ブーストする', 'ブーストする')}</b><span>${ICON.bolt}${lv} → ${lv + 1}</span><small>${L('げつまつまで ためる', '月末までためる')}</small></button></div><p class="small">${L(`どっちでも、${yen(pick.yen)}は きみの もの。ブーストした ぶんは、つぎの つきに まとめて もらえるよ。`, `どちらを選んでも、${yen(pick.yen)}は君のもの。ブーストした分は、次の月になったらまとめてもらえるよ。`)}</p></section>` : ''}
-    ${x.cap ? `<section class="card gdboost"><h2>${L(`${kindName(ym)}`, `今月は「${kindName(ym)}」`)}</h2><div class="gdforms">${[0, 1, 2, 3, 4].map(n => `<figure class="${n === lv ? 'cur' : n > lv ? 'far' : ''}"><span>${heroFig(id, { ...h, boost: n })}</span><figcaption>${n ? `${ICON.bolt}${n}` : L('いつも', 'いつも')}${price(n) ? `<small>${yen(price(n))}</small>` : ''}</figcaption></figure>`).join('')}</div><p>${lv ? L(`いま ブースト ${lv}：${BOOST_FORM[lv - 1][0]}`, `今はブースト${lv}：${BOOST_FORM[lv - 1][1]}`) : L('いまは いつもの すがた。', '今はいつもの姿。')}</p><p class="small">${price(0) ? L('したの かずは、ハイレベルを 1つ クリアした ときの ごほうび。', '下の額は、ハイレベルを1つクリアした時のごほうび。') : ''}${L('つきが かわると、いつもの すがたに もどるよ。そだてた レベルや コインで かった ものは なくならないよ。', '月が替わると、いつもの姿にもどる。育てたレベルや、コインで買った強化はなくならないよ。')}</p></section>` : ''}
-    ${back.length && lv < STEPS || coming ? `<section class="card gdback"><h2>${L('ゴールドを もどす', 'ゴールドをもどす')}</h2><p>${L('こんげつ もらった ゴールドを もどすと、ブーストが あがるよ。もどした ぶんは、つぎの つきに また もらえるよ。', '今月もらったゴールドをもどすと、ブーストが上がる。もどした分は、次の月になったらまたもらえるよ。')}</p>${coming ? `<p>${ASK.wait()}。</p>` : `<div class="btns">${back.map((_, n) => { const l = back.slice(0, n + 1), v = l.reduce((t, p) => t + p.yen, 0); return `<button class="btn" data-act="back1" data-n="${n + 1}">${yen(v)}${L('を もどす', 'をもどす')}　${ICON.bolt}＋${n + 1}</button>`; }).join('')}</div>`}</section>` : ''}
+    ${hw ? `<p class="card small">${WAITING()}</p>` : ''}${pick ? `<section class="card gdpick"><h2>${L(`ふしめ ${pick.k}！ どっちに する？`, `節目${pick.k}！ どちらにする？`)}</h2><div class="gdtwo"><button class="gdopt" data-act="take" ${canAsk ? '' : 'disabled'}>${goldPic(goldBar(pick.yen))}<b>${L('もらう', 'もらう')}</b><span>${yen(pick.yen)}</span><small>${L('いま おこづかいに する', '今、おこづかいにする')}</small></button><button class="gdopt boost" data-act="keep"><span class="gdhero">${heroFig(id, { ...h, boost: Math.min(STEPS, h.boost + 1) })}</span><b>${L('ブーストする', 'ブーストする')}</b><span>${ICON.bolt}＋${sub}${L('かい', '回')}</span><small>${L('ためて、あとで もらう', 'ためて、後でもらう')}</small></button></div><p class="small">${L(`どっちでも、${yen(pick.yen)}は きみの もの。ブーストした ぶんは、こんげつの ぶんを ぜんぶ おわらせると、まとめて もらえるよ。`, `どちらを選んでも、${yen(pick.yen)}は君のもの。ブーストした分は、今月の分を全部終わらせると、まとめてもらえるよ（終わらなかった時は、次の月に、着いた節目の分だけ）。`)}</p></section>` : ''}
+    ${x.cap ? `<section class="card gdboost" data-used="${pw.used}" data-left="${pw.left}"><h2>${L(`${kindName(ym)}`, `今月は「${kindName(ym)}」`)}　${useBar(pw)}</h2>${pw.left ? `<p class="gdleft"><b>${L(`あと ${pw.left}かい！ だれを ブーストする？`, `あと${pw.left}回！ だれをブーストする？`)}</b></p>` : ''}${price(0) ? `<p>${L('ハイレベル 1つの ゴールド', 'ハイレベル1つのゴールド')}　<b>${yen(price(pw.used))}</b>${pw.left ? ` → <b>${yen(price(pw.used + 1))}</b>` : ''}<br><small>${L(`ぜんいん マックスで ${yen(price(total))}。だれを ブーストしても、あがる がくは おなじ。`, `全員マックスで${yen(price(total))}。だれをブーストしても、上がる額は同じ。`)}</small></p>` : ''}<div class="gdteam">${team.map(t => { const f = heroInfoNow(kid, t), n = pw.by[t] || 0; return `<div class="gdm"><span>${heroFig(t, f)}</span><b>${castName(t)}</b>${pips(n)}${n >= STEPS ? `<small class="max">${L('マックス！', 'マックス！')}</small>` : pw.left ? `<button class="btn main" data-act="pow" data-h="${t}" aria-label="${castName(t)} ${L('を ブースト', 'をブースト')}">${ICON.bolt}${n + 1}${L('へ', 'へ')}</button>` : ''}</div>`; }).join('')}</div>${pw.left || pw.used ? '' : `<p>${L('ふしめで「ブーストする」を えらぶと、ヒーローを ブースト できるよ。', '節目で「ブーストする」を選ぶと、ヒーローをブーストできるよ。')}</p>`}<details><summary>${L('すがたを ぜんぶ みる', '姿を全部見る')}</summary><div class="gdforms">${[0, 1, 2, 3, 4].map(n => `<figure><span>${heroFig(id, { ...h, boost: n })}</span><figcaption>${n ? `${ICON.bolt}${n}<small>${L(...BOOST_FORM[n - 1])}</small>` : L('いつも', 'いつも')}</figcaption></figure>`).join('')}</div></details><p class="small">${L('つきが かわると、いつもの すがたに もどるよ。そだてた レベルは なくならないよ。', '月が替わると、いつもの姿にもどる。育てたレベルはなくならないよ。')}</p></section>` : ''}
+    ${back.length || coming ? `<section class="card gdback"><h2>${L('ゴールドを もどす', 'ゴールドをもどす')}</h2><p>${L('こんげつ もらった ゴールドを もどすと、その ぶん ブースト できるよ。もどした ぶんは、こんげつの ぶんを ぜんぶ おわらせると また もらえるよ。', '今月もらったゴールドをもどすと、その分ブーストできる。もどした分は、今月の分を全部終わらせると、またもらえるよ。')}</p>${coming ? `<p>${ASK.wait()}。</p>` : `<div class="btns">${back.map((_, n) => { const l = back.slice(0, n + 1), v = l.reduce((t, p) => t + p.yen, 0); return `<button class="btn" data-act="back1" data-n="${n + 1}">${yen(v)}${L('を もどす', 'をもどす')}　${ICON.bolt}＋${(n + 1) * sub}</button>`; }).join('')}</div>`}</section>` : ''}
     ${row.length ? `<h2>${L('きろく', '記録')}</h2><ul class="gdh">${row.reverse().slice(0, 20).map(a => `<li class="${a.st}"><span>${sm(a.day)}</span><div><b>${a.t === 'back' ? L(`${yen(a.yen)}を もどす`, `${yen(a.yen)}をもどす`) : yen(a.yen)}</b><small>${a.S[a.st]()}</small>${[...a.ok, ...(a.st === 'no' ? a.no : [])].filter(d => d.text).map(d => `<small>${PARENTS[d.who]}「${esc(d.text)}」</small>`).join('')}</div></li>`).join('')}</ul>` : ''}
-    <p class="small">${L('ヒーローを そだてる まるい かしコインとは べつだよ。', 'ヒーローを育てる丸いかしコインとは別のもの。')}${app.prize.y ? L(' ランクの おいわいも、この ゴールドとは べつ。「ランク」で みられるよ。', 'ランクのお祝いも、このゴールドとは別。「ランク」の画面で見られるよ。') : ''}</p></div>`;
+    <p class="small">${app.prize.y ? L('ランクの おいわいも、この ゴールドとは べつ。「ランク」で みられるよ。', 'ランクのお祝いも、このゴールドとは別。「ランク」の画面で見られるよ。') : ''}</p></div>`;
   let busy = false; const once = f => async b => { if (busy) return; busy = true; try { await f(b); } finally { busy = false; } }, ask = (html, t) => modal(html, [{ t: L('やめる', 'やめる'), v: false }, { t, v: true, cls: 'main' }]), fresh = () => goldInfo(app.kid, today()), again = () => go('gold');
   acts(el, {
     back: () => go('home'),
-    take: once(async () => { if (!await ask(`${goldPic(goldBar(pick.yen))}<h2>${L(`${yen(pick.yen)} もらう？`, `${yen(pick.yen)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。この ふしめの ブーストは あがらないよ。', 'おうちの人に申し込むよ。この節目の分のブーストは上がらない。')}</p>`, L('もらう', 'もらう'))) return; const n = fresh(), q = n.now.parts.find(p => p.id === pick.id); if (q?.st === 'open' && q.yen && q.yen <= n.room) { emit(app.kid, 'gold', { act: 'ask', yen: q.yen, items: { [q.id]: q.yen } }); play('gold'); } again(); }),
-    keep: once(async () => { if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + 1) })}</div><h2>${L('ブーストする？', 'ブーストする？')}</h2><p>${L(`${yen(pick.yen)}は、つぎの つきに なるまで ためて おくよ。`, `${yen(pick.yen)}は、次の月になるまでためておくよ。`)}</p>`, L('ブーストする！', 'ブーストする'))) return; const q = fresh().now.parts.find(p => p.id === pick.id); if (q?.st === 'open') { emit(app.kid, 'gold', { act: 'keep', item: q.id }); play('boost', { level: Math.min(STEPS, lv + 1) }); } again(); }),
-    lump: once(async () => { const n = fresh(); if (!n.pool || !await ask(`${goldPic(goldBar(n.pool))}<h2>${L(`${yen(n.pool)} もらう？`, `${yen(n.pool)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。', 'おうちの人に申し込むよ。')}</p>`, L('もらう', 'もらう'))) return; const m = fresh(); if (m.pool) emit(app.kid, 'gold', { act: 'ask', yen: m.pool, items: m.lump }); again(); }),
-    back1: once(async b => { const n = +b.dataset.n, v = back.slice(0, n).reduce((t, p) => t + p.yen, 0); if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, lv + n) })}</div><h2>${L(`${yen(v)}を もどす？`, `${yen(v)}をもどす？`)}</h2><p>${L('おうちの ひとが「いいよ」と いったら、ブーストが あがるよ。', 'おうちの人が承認したら、ブーストが上がるよ。')}</p>`, L('おねがいする', '申し込む'))) return; const l = canBack(fresh()).slice(0, n); if (l.length === n) emit(app.kid, 'gold', { act: 'back', yen: l.reduce((t, p) => t + p.yen, 0), items: Object.fromEntries(l.map(p => [p.id, p.yen])) }); again(); }),
+    take: once(async () => { if (!await ask(`${goldPic(goldBar(pick.yen))}<h2>${L(`${yen(pick.yen)} もらう？`, `${yen(pick.yen)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。この ふしめの ぶんは、ブースト できないよ。', 'おうちの人に申し込むよ。この節目の分は、ブーストには使えない。')}</p>`, L('もらう', 'もらう'))) return; const n = fresh(), q = n.now.parts.find(p => p.id === pick.id); if (q?.st === 'open' && q.yen && q.yen <= n.room) { emit(app.kid, 'gold', { act: 'ask', yen: q.yen, items: { [q.id]: q.yen } }); play('gold'); } again(); }),
+    keep: once(async () => { if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, h.boost + 1) })}</div><h2>${L('ブーストする？', 'ブーストする？')}</h2><p>${L(`${yen(pick.yen)}を ためて、ヒーローを ${sub}かい ブースト できるよ。`, `${yen(pick.yen)}をためて、ヒーローを${sub}回ブーストできるよ。`)}</p>`, L('ブーストする！', 'ブーストする'))) return; const q = fresh().now.parts.find(p => p.id === pick.id); if (q?.st === 'open') { emit(app.kid, 'gold', { act: 'keep', item: q.id, v: 2, n: sub }); play('step'); } again(); }),
+    pow: once(async b => { const id = b.dataset.h, p = fresh().power, n = p.by[id] || 0; if (p.left > 0 && n < STEPS) { emit(app.kid, 'gold', { act: 'power', ym: today().slice(0, 7), h: id }); play('boost', { level: n + 1 }); } const y = scrollY; await again(); scrollTo(0, y); }),
+    lump: once(async () => { const n = fresh(); if (!n.pool || !await ask(`${goldPic(goldBar(n.pool))}<h2>${L(`${yen(n.pool)} もらう？`, `${yen(n.pool)}をもらう？`)}</h2><p>${L('おうちの ひとに おねがいするよ。', 'おうちの人に申し込むよ。')}</p>`, L('もらう', 'もらう'))) return; const m = fresh(); if (m.pool) emit(app.kid, 'gold', { act: 'ask', yen: m.pool, items: m.lump, b: 1 }); again(); }),
+    back1: once(async b => { const n = +b.dataset.n, v = back.slice(0, n).reduce((t, p) => t + p.yen, 0); if (!await ask(`<div class="hpic">${heroFig(id, { ...h, boost: Math.min(STEPS, h.boost + 1) })}</div><h2>${L(`${yen(v)}を もどす？`, `${yen(v)}をもどす？`)}</h2><p>${L('おうちの ひとが「いいよ」と いったら、その ぶん ブースト できるよ。', 'おうちの人が承認したら、その分ブーストできるよ。')}</p>`, L('おねがいする', '申し込む'))) return; const l = canBack(fresh()).slice(0, n); if (l.length === n) emit(app.kid, 'gold', { act: 'back', yen: l.reduce((t, p) => t + p.yen, 0), items: Object.fromEntries(l.map(p => [p.id, p.yen])), v: 2, n: sub }); again(); }),
   });
 });
 
@@ -2927,18 +2970,20 @@ function signs(kid, T, asks) {
   if (s.many.length) l.push(`1日に10回以上のレッスンをした日があります（${s.many.slice(-5).map(sm).join('、')}）。`);
   return `<div class="gdsign${l.length ? ' some' : ''}"><b>${since ? `${sm(since)}から後の` : ''}気になる所</b>${l.length ? `<ul>${l.map(t => `<li>${t}</li>`).join('')}</ul><p class="small">「記録」で、その日の問題と答えを見られます。</p>` : '<p class="small">見つかっていません。</p>'}</div>`;
 }
-const TROUBLE = { over: 'たまった分より多いので、承認できません。', month: '月が替わったので、ブーストには使えません。見送ってください。' };
+const TROUBLE = { over: 'たまった分より多いので、承認できません。', month: '月が替わったので、強化には使えません。見送ってください。' };
 const PST = { lock: 'まだ', open: '子が選ぶところ', keep: 'ためた（ブースト）', late: '月末にまとめる分', wait: '返事待ち', got: 'もらった', coming: 'もどす申し込み中' };
 /** 実物の封筒と合わせるための数。put 入れた合計、t { earned, given, paid } */
 const envelope = (put, t, who = '', stay = 0) => `<ul class="plain envl"><li><span>入れた合計</span><b>${Y(put)}</b></li><li><span>子どもが手に入れた分${who}</span><b>${Y(t.earned)}</b></li><li><span>もうわたした分（入金・引いた印）</span><b>${Y(t.paid)}</b></li><li class="sum"><span>封筒に残っているはずの額</span><b>${Y(put - t.paid)}</b></li>${stay ? `<li><span><small>このうち、親のものになった分（その月に終わらなかった分）</small></span><small>${Y(stay)}</small></li>` : ''}${t.given !== t.paid ? `<li><span><small>承認ずみで、まだわたしていない分</small></span><small>${Y(t.given - t.paid)}</small></li>` : ''}</ul>`;
 const others = () => store.state.kids.filter(k => !k.gone), nameOf = id => esc(store.state.kids.find(k => k.id === id)?.name || '？');
+/** 1回の強化で上がる額（子どもごと。学年で回数がちがう） */
+const eachUp = (b, m) => others().map(k => { const g = gradeOf(k, today()), t = subs(g) * STEPS, v = (m - b) / t, r = Math.round(v * 10) / 10; return `<li><span>${esc(k.name)}（小${g}・全部で${t}回）</span><b>1回 ${r === v ? '' : '約'}＋${r}円</b></li>`; }).join('');
 /** ハイレベル用のプール。2人で1つの時は、どちらの子の画面にも同じものが出る */
 function poolCard(kid) {
   const P = app.pool, S = P.soon, one = S.mode === 'one', T = today(), ks = one ? others() : [kid], h = k => goldInfo(k, T).two.high, l = ks.map(k => ({ k, h: h(k) })), t = l.reduce((a, x) => ({ earned: a.earned + x.h.earned, given: a.given + x.h.given, paid: a.paid + x.h.paid }), { earned: 0, given: 0, paid: 0 }), rest = restOf(S, kid.id), put = one ? S.put : t.earned + rest, waits = ks.reduce((n, k) => n + (k.pool?.wait.length || 0), 0);
-  const act = r => r.act === 'price' ? `1つの額 ${Y(r.b)}、1段ごとに ${Y(r.u)}` : `${r.v < 0 ? 'へらした' : '足した'} ${Y(Math.abs(r.v))}${r.to !== 'one' ? `（${nameOf(r.to)}）` : ''}`, D = r => { const d = new Date(r.at); return `${d.getMonth() + 1}/${d.getDate()}`; }, line = r => r.act === 'mode' ? (r.own ? `別々にした（${Object.entries(r.own).map(([k, v]) => `${nameOf(k)} ${Y(v)}`).join('・')}）` : `2人で1つにした（残り ${Y(r.v)}）`) : act(r);
-  return `<div class="card gdpoolp"><h2>② ハイレベル用のプール<small>（${one ? '2人で1つ' : esc(kid.name)}）</small></h2><p>残り <b class="big">${Y(rest)}</b></p>${S.put ? bar(rest, Math.max(1, put)) : ''}${!S.put ? '<p>まだ入れていません。ハイレベルは遊べますが、ゴールドは出ません（かわりに、かしコインが出ます）。</p>' : rest <= 0 ? '<p class="warn">なくなりました。ハイレベルのゴールドは出ません。足すと、また出ます。</p>' : poolLow(S, kid.id) ? `<p class="warn">残りが少なくなりました（一番高い額で、あと${Math.max(1, Math.floor(rest / Math.max(1, S.price.b + S.price.u * HIGH_STEPS)))}回分くらい）。</p>` : ''}${S.put ? envelope(put, t) : ''}${one && S.put ? `<p class="small">子どもごと（子どもの画面には出ません）</p><ul class="plain">${l.map(x => `<li><span>${esc(x.k.name)}</span><b>${Y(x.h.earned)}<small>（わたした ${Y(x.h.paid)}）</small></b></li>`).join('')}</ul>` : ''}${waits || P.late ? `<p class="small">確認中：${[waits ? `クリア ${waits}つ` : '', P.late ? `プールの設定 ${P.late}件` : ''].filter(Boolean).join('、')}。受け口に届くと決まります。</p>` : ''}
+  const act = r => r.act === 'price' ? `1つの額 ${Y(r.b)}〜${Y(r.m)}` : `${r.v < 0 ? 'へらした' : '足した'} ${Y(Math.abs(r.v))}${r.to !== 'one' ? `（${nameOf(r.to)}）` : ''}`, D = r => { const d = new Date(r.at); return `${d.getMonth() + 1}/${d.getDate()}`; }, line = r => r.act === 'mode' ? (r.own ? `別々にした（${Object.entries(r.own).map(([k, v]) => `${nameOf(k)} ${Y(v)}`).join('・')}）` : `2人で1つにした（残り ${Y(r.v)}）`) : act(r);
+  return `<div class="card gdpoolp"><h2>② ハイレベル用のプール<small>（${one ? '2人で1つ' : esc(kid.name)}）</small></h2><p>残り <b class="big">${Y(rest)}</b></p>${S.put ? bar(rest, Math.max(1, put)) : ''}${!S.put ? '<p>まだ入れていません。ハイレベルは遊べますが、ゴールドは出ません。</p>' : rest <= 0 ? '<p class="warn">なくなりました。ハイレベルのゴールドは出ません。足すと、また出ます。</p>' : poolLow(S, kid.id) ? `<p class="warn">残りが少なくなりました（一番高い額で、あと${Math.max(1, Math.floor(rest / Math.max(1, S.price.m)))}回分くらい）。</p>` : ''}${S.put ? envelope(put, t) : ''}${one && S.put ? `<p class="small">子どもごと（子どもの画面には出ません）</p><ul class="plain">${l.map(x => `<li><span>${esc(x.k.name)}</span><b>${Y(x.h.earned)}<small>（わたした ${Y(x.h.paid)}）</small></b></li>`).join('')}</ul>` : ''}${waits || P.late ? `<p class="small">確認中：${[waits ? `クリア ${waits}つ` : '', P.late ? `プールの設定 ${P.late}件` : ''].filter(Boolean).join('、')}。受け口に届くと決まります。</p>` : ''}
       ${num('gp-add', `足す金額（円）${one ? '' : `・${esc(kid.name)}の分`}`, '', 7)}<div class="btns"><button class="btn main" data-act="gpadd">プールに足す</button><button class="btn" data-act="gpcut">へらす（入れまちがいの直し）</button></div>
-      <h3>1つクリアした時の額（2人とも同じ）</h3>${num('gh-b', 'ブーストなしの額（円）', S.price.b, 5)}${num('gh-u', 'ブースト1段ごとに上がる額（円）', S.price.u, 5)}<p class="small">今は ${Y(S.price.b)}〜${Y(S.price.b + S.price.u * HIGH_STEPS)}。変えると、次のハイレベルから使います。</p><div class="btns"><button class="btn" data-act="gprice">この額にする</button></div>
+      <h3>1つクリアした時の額（2人とも同じ）</h3>${num('gh-b', '強化なしの額（円）', S.price.b, 5)}${num('gh-m', '全員マックスの額（円）', S.price.m, 5)}<ul class="plain gh-each">${eachUp(S.price.b, S.price.m)}</ul><p class="small">今は ${Y(S.price.b)}〜${Y(S.price.m)}。1円より細かい分は、合計してから切り捨てます。変えると、次のハイレベルから使います。</p><div class="btns"><button class="btn" data-act="gprice">この額にする</button></div>
       <h3>プールの分け方</h3><div class="seg sm"><button data-act="gmode" data-v="one" aria-pressed="${one}">2人で1つ</button><button data-act="gmode" data-v="own" aria-pressed="${!one}">別々</button></div><p class="small">${one ? '残りの額は、2人の画面に出ます。だれがいくら手に入れたかは、子どもの画面には出ません。' : 'それぞれの子の画面に、その子の残りだけが出ます。'}切り替えても、手に入れた分と記録は変わりません。</p>
       ${S.log.length ? `<details><summary>プールの記録（${S.log.length}）</summary><ul class="plain gdlog">${[...S.log].reverse().slice(0, 60).map(r => `<li><div>${D(r)}　${line(r)}<br><small>${PARENTS[r.who]}</small></div></li>`).join('')}</ul></details>` : ''}</div>`;
 }
@@ -2963,7 +3008,7 @@ const num = (c, label, v, max = 6) => `<label>${label}<input class="${c}" inputm
 const poolNote = kid => { const p = app.pool; return isNew(today()) && p && poolLow(p, kid.id) ? `<button class="btn wide" data-act="tab" data-t="gold">ハイレベル用のプールが${restOf(p, kid.id) ? `少なくなりました（残り ${Y(restOf(p, kid.id))}）` : 'なくなりました'}</button>` : ''; };
 /** この金額を入れた時の、お試しの月ごとの額。前の版でもう出た分を引き、もう始まった月の決まり（変えるのは次の月から）も入れて計算する */
 const tryPlan = (kid, v) => { const T = today(), g = kid.gold || {}, k = { ...kid, gold: { ...g, set: [...(g.set || []), { d: T, v, y: 2 }] } }; return TRY_MONTHS.map(m => ({ m, cap: capFor(k, m, T) })); };
-const planRows = l => l.map(({ m, cap }) => `<li><span>${+m.slice(5)}月<small>（平日${monthDays(m)}日${m === NEW_FROM ? '・25日から' : ''}）</small></span><b>${Y(cap)}</b></li>`).join('');
+const planRows = l => l.map(({ m, cap }) => `<li><span>${+m.slice(5)}月${m === NEW_FROM ? '<small>（28日から）</small>' : ''}</span><b>${Y(cap)}</b></li>`).join('');
 /** 金額を変えると次の月からになる子か。初めて入れた月の中で変えた時は、その月から使う（gold.js の inUse と同じ決まり） */
 const nextOnly = (kid, T) => (kid.gold?.set || []).some(s => (isTry(T) ? s.y && s.d < YEAR_FROM : s.d >= YEAR_FROM) && s.d.slice(0, 7) < T.slice(0, 7));
 /** ①を2人分まとめて入れて、割る。割った後は、1人ずつの額として数える（記録も1人ずつ） */
@@ -2971,23 +3016,23 @@ const bothBox = () => { const l = store.state.kids; return l.length < 2 ? '' : `
 /** お試しシーズンの金額（①の代わり） */
 function tryCard(kid, i) {
   const old = goldInfo(kid, today()).old, ex = i.year || 0, l = ex ? TRY_MONTHS.map(m => ({ m, cap: capFor(kid, m, today()) })) : [];
-  return `<div class="card trycard"><h2>① お試しシーズンのプール<small>（${esc(kid.name)}）</small></h2><p class="small">2026年12月25日〜2027年3月31日。4月からの1年分とは別です。</p>${ex ? `${envelope(ex, i.two.year, '', i.stay.year)}<h3>月ごとの額</h3><ul class="plain">${planRows(l)}</ul>` : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}
-      ${num('gt', 'お試しシーズンの金額（3月末まで・円）', ex || '', 7)}<ul class="plain gtplan" hidden></ul><div class="btns"><button class="btn main" data-act="gtry">この金額にする</button></div>${bothBox()}<p class="small">3月末までの全部の額です（1か月分ではありません）。平日の数で、月ごとに分けます。3月までに入れれば、12月25日からやった分も数えます。後で変えた時は、次の月から変わります（初めて入れた月の中なら、今月から）。${old ? `前の版でたまった ${Y(old)} は、この金額にふくめて数えます。` : ''}</p><p class="small">4月になったら、1年分の金額を新しく入れてください。入れるまで、節目のゴールドは出ません。</p></div>`;
+  return `<div class="card trycard"><h2>① お試しシーズンのプール<small>（${esc(kid.name)}）</small></h2><p class="small">2026年12月28日〜2027年3月31日。4月からの1年分とは別です。</p>${kid.gold?.cut ? `<p class="small">はじめからにする前に渡した ${Y(kid.gold.cut)}は、先に引いてから月に分けています。</p>` : ''}${ex ? `${envelope(ex, i.two.year, '', i.stay.year)}<h3>月ごとの額</h3><ul class="plain">${planRows(l)}</ul>` : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}
+      ${num('gt', 'お試しシーズンの金額（3月末まで・円）', ex || '', 7)}<ul class="plain gtplan" hidden></ul><div class="btns"><button class="btn main" data-act="gtry">この金額にする</button></div>${bothBox()}<p class="small">3月末までの全部の額です（1か月分ではありません）。4か月で、同じ額ずつに分けます。3月までに入れれば、12月25日からやった分も数えます。後で変えた時は、次の月から変わります（初めて入れた月の中なら、今月から）。${old ? `前の版でたまった ${Y(old)} は、この金額にふくめて数えます。` : ''}</p><p class="small">4月になったら、1年分の金額を新しく入れてください。入れるまで、節目のゴールドは出ません。</p></div>`;
 }
 function goldPane(kid) {
   const T = today(), ym = T.slice(0, 7), i = goldInfo(kid, T), x = i.now, wait = i.asks.filter(a => a.st === 'wait'), due = i.asks.filter(a => a.st === 'ok'), done = [...i.asks].reverse(), on = isNew(T) && ym <= NEW_TO, room = i.earned - i.given, p = on ? partStage(kid, app.content, ym, T) : null, two = i.two, tri = isTry(T), nextYm = addDays(ym + '-28', 7).slice(0, 7);
   const t = d => { const a = new Date(d.at); return `${a.getMonth() + 1}/${a.getDate()} ${a.getHours()}:${String(a.getMinutes()).padStart(2, '0')}`; };
-  const req = a => { const bad = askTrouble(kid, a, T), b = a.t === 'back'; return `<div class="gdreq" data-ref="${esc(a.id)}"><p>${b ? '<span class="pill">もどす</span> ' : ''}<b class="big">${Y(a.yen)}</b>　<small>${t(a)} に申し込み</small></p><p class="small">${what(a)}</p>${b ? `<p>承認すると、子どものブーストが ${Object.keys(a.items).length}段上がります。もどした ${Y(a.yen)} は、次の月にまとめてもらえる分に入ります。</p>` : ''}${signs(kid, T, i.asks)}<label>ひとこと（なくてもよい）<input class="gm" maxlength="60" autocomplete="off"></label><div class="btns"><button class="btn main" data-act="gok" ${bad ? 'disabled' : ''}>承認する</button><button class="btn" data-act="gno">見送る</button></div>${bad ? `<p class="small">${TROUBLE[bad]}</p>` : ''}</div>`; };
+  const req = a => { const bad = askTrouble(kid, a, T), b = a.t === 'back'; return `<div class="gdreq" data-ref="${esc(a.id)}"><p>${b ? '<span class="pill">もどす</span> ' : ''}<b class="big">${Y(a.yen)}</b>　<small>${t(a)} に申し込み</small></p><p class="small">${what(a)}</p>${b ? `<p>承認すると、子どもが、もどした分でヒーローを強化できます。もどした ${Y(a.yen)} は、今月の分を全部終えると、またもらえます。</p>` : ''}${signs(kid, T, i.asks)}<label>ひとこと（なくてもよい）<input class="gm" maxlength="60" autocomplete="off"></label><div class="btns"><button class="btn main" data-act="gok" ${bad ? 'disabled' : ''}>承認する</button><button class="btn" data-act="gno">見送る</button></div>${bad ? `<p class="small">${TROUBLE[bad]}</p>` : ''}</div>`; };
   const pay = a => a.t === 'back' ? `<p>キッズバンクから ${Y(a.yen)} を引いてください。このアプリからは動きません。元の入金がまだなら、入金も引くこともしなくてよいので、両方に印を付けます。</p><div class="btns"><button class="btn main" data-act="gpaid">キッズバンクから引いた</button></div>` : `<p>キッズバンクを開いて、${PARENTS[a.ok[0].who]}が ${Y(a.yen)} を入金してください。このアプリからは入金されません。入金したら、下を押します。</p><div class="btns"><button class="btn main" data-act="gpaid">キッズバンクに入金した</button></div>`;
   return `<div class="cols">${i.over ? `<p class="card warn">承認した金額が、たまった分より ${Y(i.over)} 多くなっています。この後たまる分から引きます。</p>` : ''}
     <div class="card"><h2>申し込み（${wait.length}）</h2>${wait.map(req).join('') || '<p class="small">今はありません。子どもが「もらう」や「もどす」を押すと、ここに出ます。</p>'}<p class="small">おとうちゃんとおかあちゃんの、どちらか1人が押せば決まります。2人が同時に押しても1回分です（承認と見送りが重なった時は、承認になります）。</p></div>
     ${due.length ? `<div class="card gddue"><h2>キッズバンクでの手続きがまだ（${due.length}）</h2>${due.map(a => `<div class="gdreq" data-ref="${esc(a.id)}"><p>${a.t === 'back' ? '<span class="pill">もどす</span> ' : ''}<b class="big">${Y(a.yen)}</b>　<small>${who(a.ok)}が承認</small></p>${pay(a)}</div>`).join('')}</div>` : ''}
-    ${on ? `<div class="card"><h2>${+ym.slice(5)}月のゴールド</h2><p><b class="big">${Y(x.sum)}</b> / 月の額 ${Y(x.cap)}${x.high.yen ? '（ハイレベルをふくむ）' : ''}</p>${bar(p.n, p.total)}<p class="small">今月の分 ${p.n} / ${p.total}回${p.fix ? `。まちがい直しが${p.fix}問残っています（直すと4つ目の節目）` : ''}</p>${x.cap ? `<ul class="plain">${x.parts.map(p => `<li><span>節目${p.k}<br><small>${PST[p.st]}</small></span><b>${Y(p.yen)}</b></li>`).join('')}<li><span>ハイレベル<br><small>${x.high.n}つクリア${x.high.wait ? `・確認中 ${x.high.wait}つ` : ''}</small></span><b>${Y(x.high.yen)}</b></li></ul><p>ブースト <b>${i.level}</b> / 4段（${kindName(ym)}）</p>` : `<p class="small">${tri ? 'お試しシーズン' : '年間'}の金額を入れると、節目の額が決まります。</p>`}<ul class="plain"><li><span>これまでにたまった分</span><b>${Y(i.earned)}</b></li><li><span>承認した分</span><b>${Y(i.given)}</b></li><li><span>まだわたしていない分</span><b>${Y(Math.max(0, room))}</b></li></ul>${i.months.length > 1 ? `<details><summary>月ごと</summary><ul class="plain">${[...i.months].reverse().map(m => `<li><span>${ymN(m.ym)}<br><small>節目 ${m.s} / 4・ハイレベル ${Y(m.high.yen)}</small></span><b>${Y(m.sum)} / ${Y(m.cap)}</b></li>`).join('')}</ul></details>` : ''}</div>` : `<div class="card"><h2>ゴールドは${isNew(T) ? '2028年3月で終わりました' : '2026年12月25日から'}</h2><p>わたしていない分は、このまま申し込めます。</p>${i.earned ? `<ul class="plain"><li><span>まだわたしていない分</span><b>${Y(Math.max(0, room))}</b></li></ul>` : ''}</div>`}
+    ${on ? `<div class="card"><h2>${+ym.slice(5)}月のゴールド</h2><p><b class="big">${Y(x.sum)}</b> / 月の額 ${Y(x.cap)}${x.high.yen ? '（ハイレベルをふくむ）' : ''}</p>${bar(p.n, p.total)}<p class="small">今月の分 ${p.n} / ${p.total}回${p.fix ? `。まちがい直しが${p.fix}問残っています（直すと4つ目の節目）` : ''}</p>${x.cap ? `<ul class="plain">${x.parts.map(p => `<li><span>節目${p.k}<br><small>${PST[p.st]}</small></span><b>${Y(p.yen)}</b></li>`).join('')}<li><span>ハイレベル<br><small>${x.high.n}つクリア${x.high.wait ? `・確認中 ${x.high.wait}つ` : ''}</small></span><b>${Y(x.high.yen)}</b></li></ul><p>強化 <b>${i.power.used}</b> / ${i.power.total || subs(gradeOf(kid, T)) * STEPS}回（${kindName(ym)}）${i.power.left ? `<br><small>あと${i.power.left}回、子どもが選べます</small>` : ''}</p>` : `<p class="small">${tri ? 'お試しシーズン' : '年間'}の金額を入れると、節目の額が決まります。</p>`}<ul class="plain"><li><span>これまでにたまった分</span><b>${Y(i.earned)}</b></li><li><span>承認した分</span><b>${Y(i.given)}</b></li><li><span>まだわたしていない分</span><b>${Y(Math.max(0, room))}</b></li></ul>${i.months.length > 1 ? `<details><summary>月ごと</summary><ul class="plain">${[...i.months].reverse().map(m => `<li><span>${ymN(m.ym)}<br><small>節目 ${m.s} / 4・ハイレベル ${Y(m.high.yen)}</small></span><b>${Y(m.sum)} / ${Y(m.cap)}</b></li>`).join('')}</ul></details>` : ''}</div>` : `<div class="card"><h2>ゴールドは${isNew(T) ? '2028年3月で終わりました' : '2026年12月25日から'}</h2><p>わたしていない分は、このまま申し込めます。</p>${i.earned ? `<ul class="plain"><li><span>まだわたしていない分</span><b>${Y(Math.max(0, room))}</b></li></ul>` : ''}</div>`}
     ${tri ? tryCard(kid, i) : `<div class="card"><h2>① 年間のプール<small>（${esc(kid.name)}）</small></h2>${i.year ? envelope(i.year, two.year, '', i.stay.year) : '<p>まだ決めていません（節目のゴールドは出ません）。</p>'}${i.year ? `<p class="small">今月の額 ${Y(x.cap)}・${+nextYm.slice(5)}月の額 ${Y(monthCap(yearFor(kid, nextYm), nextYm))}</p>` : ''}
       ${num('gy', '1年分の金額（円）', i.year || '', 7)}<div class="btns"><button class="btn main" data-act="gyear">この金額にする</button></div>${bothBox()}<p class="small">1年分を12で割った額が、1か月分です（割り切れない分は3月）。初めて入れた時は今月から、変えた時は次の月から使います。0にすると、次の月から止まります。</p>${i.tryYear || two.trial.earned ? `<details><summary>お試しシーズンの分（2027年3月まで）</summary>${envelope(i.tryYear, two.trial, '', i.stay.trial)}<p class="small">年間のプールとは別に数えます。</p></details>` : ''}</div>`}
     ${poolCard(kid)}${prizeCard(kid)}
     <div class="card"><h2>申し込みの記録</h2>${done.length ? `<ul class="plain gdlog">${done.slice(0, 80).map(a => { const b = a.t === 'back', w = b ? '引いた印' : '入金の印'; return `<li><div>${b ? '<span class="pill">もどす</span> ' : ''}<b>${Y(a.yen)}</b>　${{ wait: '返事待ち', ok: b ? '承認・引くのはまだ' : '承認・入金はまだ', paid: b ? '引いた' : '入金ずみ', no: '見送り' }[a.st]}<br><small>${[what(a), `${t(a)} 申し込み`, ...a.ok.map(d => `${t(d)} ${PARENTS[d.who]}が承認`), ...a.no.map(d => `${t(d)} ${PARENTS[d.who]}が見送り`), ...a.paid.map(d => `${t(d)} ${PARENTS[d.who]}が${w}`)].join('<br>')}${[...a.ok, ...a.no].filter(d => d.text).map(d => `<br>${PARENTS[d.who]}「${esc(d.text)}」`).join('')}</small>${a.paid.length > 1 ? `<p class="warn">2人とも${w}を付けています。キッズバンクで、二重になっていないか見てください。</p>` : ''}</div></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div>
-    <div class="card"><h2>ゴールドの決まり</h2><ul class="gdrule"><li>1枚＝1円。お金が動くのは、親が承認して、キッズバンクで自分で手続きした時だけです。</li><li>月の分を4つの節目に分け、4分の1終わるごとに、月の額の4分の1が出ます。4つ目は、全部の回が終わり、まちがえた問題を直した時です。</li><li>節目ごとに、子どもが「もらう」か「ブーストする」を選びます。どちらでも、合計の額は同じです。ブーストすると、その月の間だけ見た目が変わり、ハイレベル1つの額が上がります。</li><li>ためた分・まだもらっていない分・ハイレベルの分は、次の月になると、まとめて申し込めます。</li><li>ハイレベルの分は、②のプールから出ます。①は減りません。②がなくなると、ゴールドのかわりに、かしコインが出ます。</li><li>払う合計は、①②③に入れた額までです。①はシーズンごとに別に数えます。②③の残りは、4月になっても消えず、次のシーズンに持ちこします。③はランクのお祝いで、①②とは混ぜません。</li><li>2人がほとんど同時にクリアした時は、受け口に先に届いた方から決まります。届くまでは「確認中」と出ます。</li><li>「もどす」は、その月に承認した節目の分だけです。親が承認すると、ブーストが上がります。</li><li>その月に終わらなかった節目の分は、次の月にくりこさず、①のプールに残って、親のものになります。後から終えても出ません。その月のうちに着いた節目の分は、子どものものです。レッスンの残りは、次の月の分の後に出ます。前借りはできません。</li><li>テストは8割で合格です。3回受けても届かない時は、その単元のまちがいを全部直せば数えます。</li><li>端末の時計を変えることは、アプリでは止められません。上限はこえず、気づいた分は承認の画面に出します。だれが解いたかも分かりません。気になる時は「記録」を見てください。</li></ul></div></div>`;
+    <div class="card"><h2>ゴールドの決まり</h2><ul class="gdrule"><li>1枚＝1円。お金が動くのは、親が承認して、キッズバンクで自分で手続きした時だけです。</li><li>月の分を4つの節目に分け、4分の1終わるごとに、月の額の4分の1が出ます。4つ目は、全部の回が終わり、まちがえた問題を直した時です。</li><li>節目ごとに、子どもが「もらう」か「ブーストする」を選びます。どちらでも、合計の額は同じです。ブーストすると、節目1つで教科の数だけヒーローを強化でき（小5・小6は5回、小1・小2は2回）、その月の間だけ見た目が変わって、ハイレベル1つの額が上がります。4つためると、ちょうど全員マックスです。</li><li>ためた分は、今月の分を全部終えると、その月のうちに申し込めます。もらっても、強化は月末まで残ります。終わらなかった時は、着いた節目の分だけ、次の月に申し込めます。</li><li>ハイレベルの分は、クリアするごとに申し込めます。</li><li>ハイレベルの分は、②のプールから出ます。①は減りません。②がなくなると、ハイレベルは遊べますが、ゴールドは出ません。</li><li>払う合計は、①②③に入れた額までです。①はシーズンごとに別に数えます。②③の残りは、4月になっても消えず、次のシーズンに持ちこします。③はランクのお祝いで、①②とは混ぜません。</li><li>2人がほとんど同時にクリアした時は、受け口に先に届いた方から決まります。届くまでは「確認中」と出ます。</li><li>「もどす」は、その月に承認した節目の分だけです。親が承認すると、その分、強化できます。</li><li>その月に終わらなかった節目の分は、次の月にくりこさず、①のプールに残って、親のものになります。後から終えても出ません。その月のうちに着いた節目の分は、子どものものです。レッスンの残りは、次の月の分の後に出ます。前借りはできません。</li><li>テストは8割で合格です。3回受けても届かない時は、その単元のまちがいを全部直せば数えます。</li><li>端末の時計を変えることは、アプリでは止められません。上限はこえず、気づいた分は承認の画面に出します。だれが解いたかも分かりません。気になる時は「記録」を見てください。</li></ul></div></div>`;
 }
 /** 親の画面のボタン。again は画面の描き直し */
 function goldActs(kid, pane, again) {
@@ -3010,6 +3055,7 @@ function goldActs(kid, pane, again) {
     if (!await modal(sign > 0 ? `<h2>${Y(v)} を足しますか？</h2><p>同じ額を、お祝いの封筒に入れてください。</p>` : `<h2>${Y(v)} をへらしますか？</h2><p>同じ額を、お祝いの封筒から出してください。</p>`, [{ t: 'やめる', v: false }, { t: sign > 0 ? '足す' : 'へらす', v: true, cls: 'main' }])) return; emitPool({ act: 'add', v: v * sign, who: V() }, 'prize'); await latest(); await again(); toast(sign > 0 ? '封筒に足しました' : '封筒をへらしました');
   }
   const pzFrom = $(pane, '.pz-from'); if (pzFrom) pzFrom.onchange = () => pane.querySelectorAll('.pzrow').forEach(r => { r.hidden = +r.dataset.t < +pzFrom.value; });
+  for (const x of pane.querySelectorAll('.gh-b,.gh-m')) x.oninput = () => { const b = read('.gh-b', HIGH_MAX), m = read('.gh-m', HIGH_MAX); $(pane, '.gh-each').innerHTML = b && m && m >= b ? eachUp(b, m) : '<li><span>2つの額を入れると、1回の強化で上がる額が出ます。</span></li>'; };
   const gt = $(pane, '.gt'); if (gt) gt.oninput = () => { const v = read('.gt', YEAR_MAX), ul = $(pane, '.gtplan'); ul.hidden = !(v > 0); ul.innerHTML = v > 0 ? planRows(tryPlan(freshKid(kid.id) || kid, v)) : ''; }; // 入れる前に、月ごとの額を見せる
   const read = (c, max) => { const t = (typeof c === 'string' ? $(pane, c) : c).value.normalize('NFKC').replace(/[,\s円]/g, ''); if (!t) return null; const v = /^\d+$/.test(t) ? Number(t) : NaN; return v >= 0 && v <= max ? v : NaN; };
   const gb = $(pane, '.gb-v'), gk = [...pane.querySelectorAll('.gb-k')];
@@ -3025,7 +3071,7 @@ function goldActs(kid, pane, again) {
       if (!await modal(`<h2>この割り方にしますか？</h2><p>${isTry(T) ? '3月末までの全部で' : '1年分'} <b>${Y(v)}</b></p><ul class="plain gb-list">${now.map(x => `<li><span>${esc(x.k.name)}<br><small>${x.same ? '今と同じ' : `${x.had ? `今は ${Y(x.had)}。` : ''}${x.next ? '次の月から変わります' : x.had ? '今月から変わります' : isTry(T) ? '今日から出ます' : '今月から使います'}`}</small></span><b>${Y(x.v)}</b></li>`).join('')}</ul><p>もう出た分はへりません。同じ額を、封筒に入れてください。</p>`, [{ t: 'やめる', v: false }, { t: 'この割り方にする', v: true, cls: 'main' }])) return;
       for (const x of now) if (!x.same) emit(freshKid(x.id) || x.k, 'set', { k: 'gold', v: x.v, y: 2, who: V() }); await again(); toast('みんなの金額を決めました');
     }),
-    gok: decide('ok', 'wait', (a, b) => b ? `<h2>${Y(a.yen)} をもどすことを承認しますか？</h2><p>子どものブーストが上がります。承認した後に、キッズバンクから自分で引きます。取り消しはできません。</p>` : `<h2>${Y(a.yen)} を承認しますか？</h2><p>承認した後に、キッズバンクで自分で入金します。取り消しはできません。</p>`, '承認する', 'もう返事がすんでいます'),
+    gok: decide('ok', 'wait', (a, b) => b ? `<h2>${Y(a.yen)} をもどすことを承認しますか？</h2><p>子どもが、その分ヒーローを強化できます。承認した後に、キッズバンクから自分で引きます。取り消しはできません。</p>` : `<h2>${Y(a.yen)} を承認しますか？</h2><p>承認した後に、キッズバンクで自分で入金します。取り消しはできません。</p>`, '承認する', 'もう返事がすんでいます'),
     gno: decide('no', 'wait', (a, b) => `<h2>${Y(a.yen)} を見送りますか？</h2><p>${b ? '子どもがもらった分は、そのままです。' : 'ゴールドは子どもに戻り、また選べます。'}</p>`, '見送る', 'もう返事がすんでいます'),
     gpaid: decide('paid', 'ok', (a, b) => b ? `<h2>${Y(a.yen)} を引きましたか？</h2><p>キッズバンクで引いてから押してください。取り消しはできません。</p>` : `<h2>${Y(a.yen)} を入金しましたか？</h2><p>キッズバンクで入金がすんでから押してください。取り消しはできません。</p>`, '入金した', 'もう入金の印が付いています'),
     gtry: once(async () => {
@@ -3048,8 +3094,8 @@ function goldActs(kid, pane, again) {
     pzok: pz('ok', 'cand', x => `<h2>${Y(x.y)} のお祝いを承認しますか？</h2><p>${tierOf(x)}。取り消しはできません。</p>`, '承認する', '承認しました。封筒からわたしてください'), pzpaid: pz('paid', 'ok', x => `<h2>${Y(x.y)} をわたしましたか？</h2><p>わたしてから押してください。取り消しはできません。</p>`, 'わたした', 'わたした印を付けました'),
     gpadd: once(() => put(1)), gpcut: once(() => put(-1)),
     gprice: once(async () => {
-      const b = read('.gh-b', HIGH_MAX), u = read('.gh-u', HIGH_MAX), p = app.pool.soon.price; if (!b || u === null || Number.isNaN(b) || Number.isNaN(u)) return toast('1つの額は、1から始まる数字で入れてください'); if (b === p.b && u === p.u && app.pool.soon.log.some(r => r.act === 'price')) return toast('今の設定と同じです');
-      await pool({ act: 'price', b, u }, `<h2>1つの額を変えますか？</h2><p>${Y(b)}〜${Y(b + u * HIGH_STEPS)}（2人とも同じ）</p>`, 'この額にする', '1つの額を決めました');
+      const b = read('.gh-b', HIGH_MAX), m = read('.gh-m', HIGH_MAX), p = app.pool.soon.price; if (!b || !m) return toast('1つの額は、1から始まる数字で入れてください'); if (m < b) return toast('全員マックスの額は、強化なしの額より大きくしてください'); if (b === p.b && m === p.m && app.pool.soon.log.some(r => r.act === 'price')) return toast('今の設定と同じです');
+      await pool({ act: 'price', b, m, u: Math.floor((m - b) / HIGH_STEPS) }, `<h2>1つの額を変えますか？</h2><p>${Y(b)}〜${Y(m)}（2人とも同じ）</p><ul class="plain">${eachUp(b, m)}</ul>`, 'この額にする', '1つの額を決めました');
     }),
     gmode: once(async b => {
       const v = b.dataset.v, S = app.pool.soon; if (v === S.mode) return; await latest(); const rest = app.pool.soon.rest, ks = others();
@@ -3069,28 +3115,28 @@ function goldActs(kid, pane, again) {
 return { goldPic, lastAt, goldCheck, highDone, goldGot, goldNews, stepNews, goldCard, highTag, highCard, lightIntro, boostEnd, waitCount, prizeWait, poolNote, goldPane, goldActs };
 })();
 const mjs_ui_treasure_js = (() => {
-// お宝：敵をたおした後に宝箱を見つけ、開けると、その回にもらった分が出てくる。
-//   中身はくじではない。かしコインゴールド（金塊）は core/gold.js で決まった分だけ、コインはレッスンでもらった分だけ。どちらも無い回は、箱も出ない
+// お宝：ゴールドが出た回だけ、敵をたおした後に宝箱を見つけ、開けると出てくる。
+//   中身はくじではない。かしコインゴールド（金塊）は core/gold.js で決まった分だけ。無い回は、箱も出ない
 const { L, $ } = mjs_ui_app_js;
-const { coin, pic } = mjs_ui_art_js;
+const { pic } = mjs_ui_art_js;
 const { goldNews, goldGot } = mjs_ui_gold_js;
 const { goldBar } = mjs_core_gold_js;
 const { play } = mjs_ui_sfx_js;
 
-function treasure(kid, r, coins) {
-  const g = goldGot(r); if (!g && !coins) return goldNews(kid, r);
-  const bar = g && goldBar(g.add); // 100円以上は金塊、少ない時は金のコイン
-  return `<section class="tre${g ? ' rich' : ''}" data-tre>
-    <button class="trebox" data-open aria-label="${L('たからばこを あける', '宝箱を開ける')}"><span class="ray"></span>${pic('chest', 'shut')}${pic('chest-open', 'wide')}<span class="flash"></span>${pic(!g ? 'coin' : bar ? 'ingot' : 'gold-coins', bar ? 'prize bars' : 'prize')}<span class="cs">${Array.from({ length: Math.min(5, coins) }, (_, i) => `<i style="--i:${i}">${coin}</i>`).join('')}</span></button>
+function treasure(kid, r) {
+  const g = goldGot(r); if (!g) return goldNews(kid, r);
+  const bar = goldBar(g.add); // 100円以上は金塊、少ない時は金のコイン
+  return `<section class="tre rich" data-tre>
+    <button class="trebox" data-open aria-label="${L('たからばこを あける', '宝箱を開ける')}"><span class="ray"></span>${pic('chest', 'shut')}${pic('chest-open', 'wide')}<span class="flash"></span>${pic(bar ? 'ingot' : 'gold-coins', bar ? 'prize bars' : 'prize')}</button>
     <p class="trehint" aria-live="polite">${L('おたからを みつけた！ おして あけよう', 'お宝を見つけた！ 押して開けよう')}</p>
-    <div class="treout">${g ? `<p class="kicker">${bar ? L('きんかいを みつけた！', '金塊を見つけた！') : L('きんの コインを みつけた！', '金のコインを見つけた！')}</p>` : ''}${g ? goldNews(kid, r) : ''}${coins ? `<p class="trec">${coin} ${L('かしコイン', 'かしコイン')} ＋${coins}</p>` : ''}</div>${g ? '' : goldNews(kid, r)}</section>`;
+    <div class="treout"><p class="kicker">${bar ? L('きんかいを みつけた！', '金塊を見つけた！') : L('きんの コインを みつけた！', '金のコインを見つけた！')}</p>${goldNews(kid, r)}</div></section>`;
 }
 /** 流れ（約2.4秒。style.css の「お宝」と時間を合わせる）：ゆれて光る → 開く → まぶしく光って宝箱が消える → コインか金塊だけが残る。
  * 押すと開く。押さなくても、少し待つと自分で開く（見落とさないように） */
-function treasureActs(stage, onOpen) {
+function treasureActs(stage) {
   const t = $(stage, '[data-tre]'); if (!t) return;
   const quick = matchMedia('(prefers-reduced-motion:reduce)').matches, later = (f, ms) => setTimeout(() => t.isConnected && f(), quick ? 0 : ms);
-  const open = () => { if (!t.isConnected || t.classList.contains('open')) return; t.classList.add('open'); $(t, '.trehint').textContent = ''; $(t, '[data-open]').disabled = true; const rich = t.classList.contains('rich'), n = t.querySelectorAll('.cs i').length; play('shake'); later(() => play('open'), 700); later(() => { play('shine'); if (rich) { play(t.querySelector('.bars') ? 'ingot' : 'coin', { n: 5 }, .12); play('gold', {}, .6); } else play('coin', { n }, .25); onOpen(); }, 1600); };
+  const open = () => { if (!t.isConnected || t.classList.contains('open')) return; t.classList.add('open'); $(t, '.trehint').textContent = ''; $(t, '[data-open]').disabled = true; play('shake'); later(() => play('open'), 700); later(() => { play('shine'); play(t.querySelector('.bars') ? 'ingot' : 'coin', { n: 5 }, .12); play('gold', {}, .6); }, 1600); };
   $(t, '[data-open]').onclick = open; setTimeout(open, quick ? 0 : 6000);
 }
 
@@ -3099,7 +3145,7 @@ return { treasure, treasureActs };
 const mjs_ui_play_js = (() => {
 // 学習を進める画面。1回のレッスン（plan.les がある）も、自由な練習も、まとめテストも、同じしくみ（plan の steps）で動く。
 const { app, store, save, emit, view, go, L, low, $, acts, modal, loadStrokes, today } = mjs_ui_app_js;
-const { mascot, ICON, coin } = mjs_ui_art_js;
+const { mascot, ICON } = mjs_ui_art_js;
 const { say, hush } = mjs_ui_sound_js;
 const { play } = mjs_ui_sfx_js;
 const { scene, hold, pacer } = mjs_ui_bgm_js;
@@ -3115,7 +3161,7 @@ const { rankNews, rankNewsHtml } = mjs_ui_rank_js;
 const { goldCheck, stepNews, highTag, highDone, lastAt } = mjs_ui_gold_js;
 const { isRest } = mjs_core_workday_js;
 const { treasure, treasureActs } = mjs_ui_treasure_js;
-const { testDup, tooFast, clockBack, highPrice, boostOf } = mjs_core_gold_js;
+const { testDup, tooFast, clockBack, highPrice, goldInfo } = mjs_core_gold_js;
 const { highPlan, highClear } = mjs_core_high_js;
 const { isNew } = mjs_core_year_js;
 const { FOE_NAME } = mjs_core_story_js;
@@ -3133,8 +3179,6 @@ const fixText = l => L(`あと ${l.length}もん なおしたら クリア！`, 
 function halfway() { const p = app.kid.today; return p?.les && p.date === today() && !p.ended && (p.i > 0 || p.steps[0]?.done > 0 || p.steps[0]?.card > 0) && p.steps.every(s => !s.unitId || (app.content.unit(s.unitId) && (s.asked || []).every(k => app.content.question(k)))) ? p : null; }
 /** 今日の目標の丸 */
 function goalDots(g) { return `<ol class="dots" aria-label="${L('きょうの もくひょう', '今日の目標')} ${g.n} / ${g.max}">${Array.from({ length: g.max }, (_, i) => `<li class="${i < g.n ? 'on' : ''}">${i < g.n ? ICON.check : i + 1}</li>`).join('')}${g.n > g.max ? `<li class="plus">＋${g.n - g.max}</li>` : ''}</ol>`; }
-const coinFull = () => (app.kid.days[today()]?.coins || 0) >= app.kid.settings.coinCap;
-const coinNote = () => coinFull() ? `<p class="small coinfull">${coin}${L('きょうの コインは いっぱい。べんきょうは まだまだ できるよ。', '今日のコインは上限まで集まったよ。学習はこのまま続けられるよ。')}</p>` : '';
 function stepName(s) {
   const u = s.unitId && app.content.unit(s.unitId);
   return { review: L('まちがいなおし', 'まちがい直し'), lesson: u?.title, unit: u?.title, test: L('まとめテスト', 'まとめテスト'), calc: L('けいさん れんしゅう', '計算練習'), kanji: L('かんじ れんしゅう', '漢字練習'), weak: bonusName(s.b || 'weak'), high: L('ハイレベル', 'ハイレベル') }[s.kind];
@@ -3149,17 +3193,17 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   /** 全部の答えの数 [1回で, ヒントか1回まちがえて, 2回以上まちがえて, まちがい]。途中でやめた前の分も入る */
   const tally = () => { const r = plan.steps.flatMap(s => s.res), late = plan.steps.reduce((t, s) => t + (s.late || 0), 0), n = k => r.filter(x => x === k).length; return [n('ok') + n('free'), n('hint') - late, late, n('ng')]; };
   /** 新しい形：読まずに押しただけの回・時計がもどっていた回・ハイレベルの結果 */
-  const marks = done => { if (!done || !les || !isNew(today())) return {}; const ym = today().slice(0, 7), ok = plan.high && highClear(plan.steps[0].res), p = plan.high && highPrice(kid, ym, boostOf(kid, today())); return { f: tooFast(tally(), plan.spent || 0) ? 1 : undefined, ck: clockBack(new Date(), lastAt(kid)) ? 1 : undefined, high: plan.high ? { id: plan.high, ok: ok ? 1 : 0, y: p.y } : undefined }; };
+  const marks = done => { if (!done || !les || !isNew(today())) return {}; const ym = today().slice(0, 7), ok = plan.high && highClear(plan.steps[0].res), p = plan.high && highPrice(kid, ym, goldInfo(kid, today()).power); return { f: tooFast(tally(), plan.spent || 0) ? 1 : undefined, ck: clockBack(new Date(), lastAt(kid)) ? 1 : undefined, high: plan.high ? { id: plan.high, ok: ok ? 1 : 0, y: p.y } : undefined }; };
   const end = done => { if (ended) return {}; ended = true; if (done && les) plan.ended = true; return emit(kid, 'end', { sid, daily, les, cv: 2, rp: 1, res: tally(), ...marks(done), race: plan.race && done && start.n ? { g: app.grade, n: start.n, sec: Math.min(9999, Math.round(start.sec)), miss: start.n - start.ok } : undefined, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
   emit(kid, 'start', { sid, daily, les, rp: 1, steps: plan.steps.map(s => ({ kind: s.kind, unitId: s.unitId, count: s.count })) });
-  const start = { coins: kid.coins, n: 0, ok: 0, ups: 0, sec: 0 }, isTest = plan.steps.some(s => s.kind === 'test'), first = plan.steps.find(s => s.unitId), sub = les ? les.s : first && app.content.unit(first.unitId).subject, foe = foeFor(kid, les || { k: isTest ? 'test' : 'free', s: plan.race ? 'sansu' : sub }), lead = heroFor(sub || (plan.race ? 'sansu' : ''), les?.b), show = fx() && !plan.race && plan.steps.some(s => s.kind !== 'lesson'); news.clear(); rankNews.clear();
+  const start = { n: 0, ok: 0, ups: 0, sec: 0 }, isTest = plan.steps.some(s => s.kind === 'test'), first = plan.steps.find(s => s.unitId), sub = les ? les.s : first && app.content.unit(first.unitId).subject, foe = foeFor(kid, les || { k: isTest ? 'test' : 'free', s: plan.race ? 'sansu' : sub }), lead = heroFor(sub || (plan.race ? 'sansu' : ''), les?.b), show = fx() && !plan.race && plan.steps.some(s => s.kind !== 'lesson'); news.clear(); rankNews.clear();
   /** きりのこさ。正解で攻撃するたびにうすくなり、レッスンの終わりに全部晴れる */
   const mist = () => { const [a, b, c] = tally(), w = plan.steps.reduce((t, s) => t + (s.kind === 'lesson' ? 0 : s.count), 0); return 1 - .75 * Math.min(1, (a + b + c) / Math.max(1, w)); }; let lastQ = null, cleanups = [], shown = 0, gone = false;
   const clean = () => { hush(); cleanups.forEach(f => f()); cleanups = []; };
   const sec = max => Math.min(max, (Date.now() - shown) / 1000);
-  el.innerHTML = `<header class="ptop"><button class="round" data-act="quit" aria-label="${L('やめる', 'やめる')}">${ICON.close}</button><div class="pbar" role="progressbar" aria-label="${L('すすみぐあい', '進み具合')}"><i></i></div>${show && !isTest ? `<span class="foe" aria-hidden="true">${foeFig(foe)}</span>` : ''}<span class="purse">${coin}<b></b></span></header><main class="stage"></main>`;
+  el.innerHTML = `<header class="ptop"><button class="round" data-act="quit" aria-label="${L('やめる', 'やめる')}">${ICON.close}</button><div class="pbar" role="progressbar" aria-label="${L('すすみぐあい', '進み具合')}"><i></i></div>${show && !isTest ? `<span class="foe" aria-hidden="true">${foeFig(foe)}</span>` : ''}</header><main class="stage"></main>`;
   const stage = $(el, '.stage');
-  const bar = () => { const w = plan.steps.reduce((t, s) => t + s.count, 0), d = plan.steps.reduce((t, s, i) => t + (i < plan.i ? s.count : i === plan.i ? Math.min(s.done, s.count) : 0), 0); $(el, '.pbar i').style.width = `${w ? d / w * 100 : 0}%`; $(el, '.purse b').textContent = kid.coins; $(el, '.foe')?.style.setProperty('--m1', mist()); };
+  const bar = () => { const w = plan.steps.reduce((t, s) => t + s.count, 0), d = plan.steps.reduce((t, s, i) => t + (i < plan.i ? s.count : i === plan.i ? Math.min(s.done, s.count) : 0), 0); $(el, '.pbar i').style.width = `${w ? d / w * 100 : 0}%`; $(el, '.foe')?.style.setProperty('--m1', mist()); };
   const onExit = back || (() => go('home'));
   acts(el, { quit: async () => { if (await modal(`${mascot('think', kid.color)}<h2>${L('ここで やめる？', 'ここでやめる？')}</h2><p>${plan.free ? L('といた ところまで のこるよ。', '解いたところまで残ります。') : L('つづきから また できるよ。', '続きからまたできます。')}</p>`, [{ t: L('つづける', '続ける'), v: false, cls: 'main' }, { t: L('やめる', 'やめる'), v: true }])) onExit(); } });
 
@@ -3187,7 +3231,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   const opening = () => { const team = isTest ? bossTeam(kid, sub) : lead; return `${battle(kid, { hero: team, foe, from: mist(), big: true })}<p class="foename">${isTest ? isTeam(team) ? L('ボスせん！ みんなが あつまった。チームわざが つかえるよ！', 'ボス戦！ 全員集合。チーム技が使えるぞ！') : L(`ボスせん！ ${castName('kokemaru')}も きてくれたよ。`, `ボス戦！ ${castName('kokemaru')}も来てくれた。`) : L(`${FOE_NAME[foe]}が あらわれた！`, `${FOE_NAME[foe]}が現れた！`)}</p>`; };
   function lessonIntro() {
     const c = lessonColor(les), [name, icon] = LESSON[les.k], part = s => ({ review: `${stepName(s)} ${s.count}${L('もん', '問')}`, lesson: L('せつめい', '説明'), unit: `${L('もんだい', '問題')} ${s.count}${L('もん', '問')}`, test: `${s.count}${L('もん', '問')}`, high: `${L('むずかしい もんだい', '難しい問題')} ${s.count}${L('もん', '問')}` }[s.kind] || `${stepName(s)} ${s.count}${L('もん', '問')}`);
-    stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L('3もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。', '3問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、3問の中で1回だけ。') : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${les.k === 'high' ? '' : coinNote()}${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
+    stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L('3もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。', '3問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、3問の中で1回だけ。') : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
     $(stage, '[data-go]').onclick = next; enter(); scrollTo(0, 0);
   }
   function endStep() {
@@ -3316,12 +3360,12 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   }
   /** レッスンの終わり。goal はちょうど今日の目標に届いた時 */
   function lessonFinish(goal, r) {
-    const off = isRest(today()), g = goalState(kid, today(), app.grade, app.content), got = kid.coins - start.coins, early = goal && g.n < g.max;
-    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${les.k === 'high' ? plan.high && highClear(plan.steps[0].res) ? L('ハイレベル クリア！', 'ハイレベル、クリア！') : L('いい ちょうせん だったね！', 'いい挑戦だった！') : goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${les.k === 'high' && !highClear(plan.steps[0].res) ? `<p>${L('この もんだいは あしたから また ちょうせん できるよ。', 'この組には、明日からまた挑戦できるよ。')}</p>` : ''}${off && !g.reached ? '' : goalDots(g)}${treasure(kid, r, got)}${fixNews()}${stepNews(kid, r)}${rankNewsHtml()}
+    const off = isRest(today()), g = goalState(kid, today(), app.grade, app.content), early = goal && g.n < g.max;
+    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${les.k === 'high' ? plan.high && highClear(plan.steps[0].res) ? L('ハイレベル クリア！', 'ハイレベル、クリア！') : L('いい ちょうせん だったね！', 'いい挑戦だった！') : goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${les.k === 'high' && !highClear(plan.steps[0].res) ? `<p>${L('この もんだいは あしたから また ちょうせん できるよ。', 'この組には、明日からまた挑戦できるよ。')}</p>` : ''}${off && !g.reached ? '' : goalDots(g)}${treasure(kid, r)}${fixNews()}${stepNews(kid, r)}${rankNewsHtml()}
       <p class="lead">${goal ? early ? L('たくさん がんばったね！ ここで おしまいで いいよ。', '十分がんばったから、ここで達成！ 終わりにしていいよ。') : L('ここで おしまいで いいよ。やりたい ひとは もう1かい！', 'ここで終わりにしていいよ。やりたい人は、もう1回！') : off && !g.reached ? L('おやすみの ひも がんばったね！ いつでも おしまいで いいよ。', 'お休みの日も、がんばったね！ いつ終わりにしてもいいよ。') : g.reached ? L('もくひょうの あとも がんばったね！', '目標のあとも、がんばったね！') : L(`もくひょうまで あと ${g.left}かい。`, `目標まであと${g.left}回。`)}</p>
-      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}<div><b>${coin}${got}</b><span>${L('もらった かしコイン', 'もらったかしコイン')}</span></div>${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>${show ? levelNews(kid, lead) : ''}${goal ? omakeCard(kid) : ''}${coinNote()}
+      <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>${show ? levelNews(kid, lead) : ''}${goal ? omakeCard(kid) : ''}
       </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${g.reached ? L('もう1かい', 'もう1回') : L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
-    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); $(stage, '[data-choose]')?.addEventListener('click', () => go('gold')); $(stage, '[data-omake]')?.addEventListener('click', () => omake(kid)); treasureActs(stage, bar); scrollTo(0, 0);
+    $(stage, '[data-h]').onclick = () => go('home'); $(stage, '[data-more]').onclick = () => go('play'); $(stage, '[data-choose]')?.addEventListener('click', () => go('gold')); $(stage, '[data-omake]')?.addEventListener('click', () => omake(kid)); treasureActs(stage); scrollTo(0, 0);
   }
   el.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (!b) return;
     el.querySelectorAll('.playing').forEach(x => x.classList.remove('playing')); b.classList.add('playing');
@@ -3347,12 +3391,12 @@ function memoPad(d) {
   $(d, '[data-wipe]').onclick = () => g?.clearRect(0, 0, cv.width, cv.height);
 }
 
-return { freePlan, LESSON, bonusName, lessonColor, lessonTitle, fixText, halfway, goalDots, coinFull, coinNote, stepName, stepColor };
+return { freePlan, LESSON, bonusName, lessonColor, lessonTitle, fixText, halfway, goalDots, stepName, stepColor };
 })();
 const mjs_ui_home_js = (() => {
 // 子どもの選択、ホーム、教科と単元、漢字の練習。
 const { book, app, store, save, emit, view, go, L, low, $, acts, loadKid, loadStrokes, today, toast, modal, audioRows, audioActs } = mjs_ui_app_js;
-const { mascot, ICON, coin, COLORS, top } = mjs_ui_art_js;
+const { mascot, ICON, COLORS, top } = mjs_ui_art_js;
 const { fx, battle, kingCard, omake, omakeCard, racePlan, facePic } = mjs_ui_battle_js;
 const { foeFor, heroFor, heroInfo, teamFor } = mjs_core_hero_js;
 const { rankCard, rankIntro } = mjs_ui_rank_js;
@@ -3364,7 +3408,7 @@ const { nextLesson, lessonMinutes, goalState, monthMap, monthPct, activeUnit } =
 const { fixLeft } = mjs_core_high_js;
 const { isFinished, unitProgress, peekUnit, fixing } = mjs_core_progress_js;
 const { addDays, gradeOf, parseDay } = mjs_core_dates_js;
-const { freePlan, halfway, goalDots, coinNote, LESSON, lessonColor, lessonTitle, fixText } = mjs_ui_play_js;
+const { freePlan, halfway, goalDots, LESSON, lessonColor, lessonTitle, fixText } = mjs_ui_play_js;
 const { PARENTS } = mjs_core_log_js;
 const { makeWriter } = mjs_ui_writer_js;
 const { isRest } = mjs_core_workday_js;
@@ -3378,13 +3422,13 @@ const restN = map => (map.rest || []).reduce((t, r) => t + r.left, map.restRev |
 view('home', el => {
   const kid = app.kid; goldCheck(kid); const half = halfway(), plan = half || nextLesson(kid, app.content), g = goalState(kid, today(), app.grade, app.content), off = isRest(today()) && !g.reached, map = monthMap(kid, app.content, today()), mfix = fixLeft(kid, app.content, map, today());
   const mon = (parseDay(today()).getDay() + 6) % 7, week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - mon));
-  const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !seen.has(e.id));
+  const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !(e.at < kid.fresh) && !seen.has(e.id));
   const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: activeUnit(kid, app.content, s, today()) }));
-  el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><button class="round snd" data-act="audio" aria-label="${L('おと', '音の設定')}">${ICON.sound}</button><span class="purse big">${coin}<b>${kid.coins}</b><small>${L('まい', '枚')}</small></span></header>
+  el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><button class="round snd" data-act="audio" aria-label="${L('おと', '音の設定')}">${ICON.sound}</button></header>
   <div class="page homegrid"><section class="today${g.reached ? ' reached' : ''}"><div class="thead"><div><h1>${g.reached ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : off ? L('きょうは おやすみの ひ', '今日はお休みの日') : L('きょうの がくしゅう', '今日の学習')}</h1><p>${!plan ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : g.reached ? L('おしまいで いいよ。もっと やっても いいよ。', '終わりにしてOK。もっとやってもいいよ。') : off ? L('やりたい ときだけで いいよ。やった ぶんは すすむよ。', 'やりたい時だけでいいよ。やった分は進むよ。') : L(`もくひょうまで あと ${g.left}かい`, `目標まであと${g.left}回`)}</p></div>${fx() && plan ? '' : mascot(g.reached ? 'cheer' : 'smile', kid.color)}</div>
     ${fx() && plan ? `${battle(kid, { hero: heroFor(plan.les.s, plan.les.b), foe: foeFor(kid, plan.les) })}<p class="foename">${L(`あいては ${FOE_NAME[foeFor(kid, plan.les)]}`, `相手は ${FOE_NAME[foeFor(kid, plan.les)]}`)}</p>` : ''}
     ${plan ? `${off ? '' : goalDots(g)}<div class="nextl" style="--c:${lessonColor(plan.les).c};--s:${lessonColor(plan.les).soft}"><span class="node">${LESSON[plan.les.k][1]}</span><span class="tl"><small>${plan.les.s ? `${L(SUBJECTS[plan.les.s].g, SUBJECTS[plan.les.s].n)}　` : ''}${LESSON[plan.les.k][0]}</small><b>${lessonTitle(plan.les)}</b><small class="mn">${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}</small></span></div>
-    <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : g.reached ? L('もう1かい', 'もう1回') : L('はじめる', '始める')}</button>${coinNote()}` : ''}${g.reached ? omakeCard(kid) : ''}
+    <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : g.reached ? L('もう1かい', 'もう1回') : L('はじめる', '始める')}</button>` : ''}${g.reached ? omakeCard(kid) : ''}
     ${map.subs.length ? `<button class="mapbtn" data-act="map">${ICON.map}<span><b>${map.month}${L('がつの マップ', '月のマップ')}</b><span class="mpct">${L('こんげつの ぶん', '今月の分')} <b>${monthPct(map)}<i>%</i></b> ${L('おわったよ', '終わった')}</span><small>${map.left ? L(`こんげつは あと ${map.left}かい`, `今月はあと${map.left}回`) : `${L('こんげつの ぶんは ぜんぶ おわったよ！', '今月の分は全部終わったよ！')}${mfix ? L(` まちがいなおしが あと ${mfix}もん`, ` まちがい直しがあと${mfix}問`) : restN(map) ? L(` まえの つきの のこりが ${restN(map)}かい`, ` 前の月の残りが${restN(map)}回`) : map.fill?.left ? L(` しあげは あと ${map.fill.left}かい`, ` 仕上げはあと${map.fill.left}回`) : ''}`}</small><span class="track"><i style="width:${map.total ? map.n / map.total * 100 : 100}%"></i></span></span></button>` : ''}
     <ul class="week" aria-label="${L('こんしゅう', '今週')}">${week.map((k, i) => `<li class="${kid.days[k]?.done ? 'st' : kid.days[k]?.n ? 'half' : ''}${i === mon ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${kid.days[k]?.done ? ICON.check : ''}</i></li>`).join('')}</ul></section>
   <section class="side">${highCard(kid)}<button class="card heroes" data-act="heroes"><span class="pics">${teamFor(app.grade).slice(0, 3).map(id => facePic(id, heroInfo(kid, id).stage)).join('')}</span><span><b>${L('ヒーローを そだてる', 'ヒーローを育てる')}</b><small>${L(`${CAST[teamFor(app.grade)[0]].n} Lv ${heroInfo(kid, teamFor(app.grade)[0]).lv}`, `Lv ${Math.max(...teamFor(app.grade).map(id => heroInfo(kid, id).lv))}まで育ったよ`)}</small></span></button>${goldCard(kid)}${rankCard(kid)}${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
@@ -3395,7 +3439,7 @@ view('home', el => {
   acts(el, { audio: () => { modal(`<h2>${L('おと', '音')}</h2>${audioRows(kid)}`, [{ t: L('とじる', '閉じる'), cls: 'main' }]); audioActs(document.querySelector('.modal')); }, heroes: () => go('heroes'), high: () => go('play', { high: true }), rank: () => go('rank'), gold: () => go('gold'), race: () => { const p = racePlan(kid); if (p) go('play', { plan: p }); }, who: () => go('who'), start: () => go('play', half ? { plan: half } : {}), map: () => go('map'), sub: b => go('subject', { s: b.dataset.s }), kanji: () => go('kanji'), letters: () => go('letters') });
 });
 view('letters', el => {
-  const kid = app.kid, marks = book.log.events(kid.id).filter(e => e.type === 'mark'), list = marks.slice(-20).reverse().map(m => ({ m, a: book.log.get(m.ref) })).filter(x => x.a);
+  const kid = app.kid, marks = book.log.events(kid.id).filter(e => e.type === 'mark' && !(e.at < kid.fresh)), list = marks.slice(-20).reverse().map(m => ({ m, a: book.log.get(m.ref) })).filter(x => x.a);
   el.innerHTML = `${top(L('おうちの ひとから', 'おうちの人から'))}<div class="page narrow">${list.map(({ m, a }) => `<article class="card fr"><p class="small">${renderText(a.q.prompt)}</p><p class="mine">${esc(a.said || '')}</p><p class="mk"><small>${PARENTS[m.who]}より</small> <b>${{ a: '◎', b: '○', c: '△' }[m.mark]}</b> ${esc(m.text || { a: L('とても いいね！', 'とてもよく書けています'), b: L('いいね！', 'よく書けています'), c: L('もういちど かいてみよう', 'もう一度書いてみよう') }[m.mark])}</p></article>`).join('')}</div>`;
   store.state.seen = [...new Set([...(store.state.seen || []), ...marks.map(m => m.id)])].slice(-400); save(); acts(el, { back: () => go('home') });
 });
@@ -3508,8 +3552,8 @@ return { report, dayStatus };
 })();
 const mjs_ui_parent_js = (() => {
 // おうちの人の画面。見せるものは全部、記録帳（log）から作る。だから、どの端末・どちらの親でも同じものが出る。
-const { book, app, store, save, emit, addKid, connect, wipe, backupText, restore, parentOnly, view, go, $, acts, modal, toast, loadKid, today, audioRows, audioActs } = mjs_ui_app_js;
-const { mascot, ICON, coin, COLORS } = mjs_ui_art_js;
+const { book, app, store, save, emit, addKid, connect, wipe, restart, backupText, restore, parentOnly, view, go, $, acts, modal, toast, loadKid, today, audioRows, audioActs } = mjs_ui_app_js;
+const { mascot, ICON, COLORS } = mjs_ui_art_js;
 const { SUBJECTS, subjectsFor } = mjs_core_content_js;
 const { renderText, esc, plainText } = mjs_core_text_js;
 const { hashPin } = mjs_core_store_js;
@@ -3522,6 +3566,7 @@ const { PARENTS, dayOf } = mjs_core_log_js;
 const { rankInfo, rankAdvice, peekRank, measured, TIER_NAME } = mjs_core_rank_js;
 const { emblem, spark } = mjs_ui_rank_js;
 const { goldPane, goldActs, waitCount, poolNote, prizeWait } = mjs_ui_gold_js;
+const { goldInfo } = mjs_core_gold_js;
 const { isRest } = mjs_core_workday_js;
 const { report, dayStatus } = mjs_core_report_js;
 const { allowed } = mjs_ui_transport_js;
@@ -3632,6 +3677,8 @@ function rankPane(kid, rep, g, T, weak) {
 }
 const syncLine = () => { const s = book.sync.status(); return !s.on ? 'ほかの端末とは、まだつないでいません。' : s.error ? `つながりません（${esc(s.error)}）。まだ送っていない記録 ${s.unsent}件は、つながった時に送ります。` : s.unsent ? `送っていない記録が ${s.unsent}件あります。` : `そろっています（${s.last ? new Date(s.last).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : 'これから'}）。`; };
 
+/** 「はじめからにする」は、12月中に1回だけ */
+const canFresh = () => today() < '2027-01-01' && store.state.kids.some(k => !k.fresh);
 view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   const s = store.state; if (!s.viewer) return go('viewer'); id = s.kids.some(k => k.id === id) ? id : s.kids[0]?.id; const kid = s.kids.find(k => k.id === id); if (kid) await loadKid(kid); else if (tab !== 'data') tab = 'none';
   const g = kid && gradeOf(kid, today()), T = today(), rep = kid && report(kid.id, book.log.events(kid.id), T), again = (o = {}) => go('parent', { tab, id, day, only, ...o });
@@ -3645,7 +3692,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     pane.innerHTML = `${waitCount(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ゴールドの申し込みが ${waitCount(kid)}件あります</button>` : ''}${prizeWait(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ランクのお祝いの候補が ${prizeWait(kid)}件あります</button>` : ''}${poolNote(kid)}<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><p>レッスン <b>${times(d) || '0回'}</b>${fixUnits(kid, app.content).length ? `・テストの直しを待っている単元 ${fixUnits(kid, app.content).length}つ（「評価」）` : ''}${gs.reached ? '' : isRest(T) ? '・今日は休みの日（目標なし）' : `・目標まであと${gs.left}回`}</p><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
       <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><p>レッスン <b>${w.les}回</b></p><ul class="week">${week.map((k, i) => `<li class="${{ goal: 'st', done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${/goal|done/.test(dayStatus(rep, k)) ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
       <div class="card"><h2>${map.month}月の進み具合</h2><p class="mpct">今月の分 <b>${monthPct(map)}<i>%</i></b> 終わり</p><p><b>${map.n}</b> / ${map.total}回　${map.left ? `あと${map.left}回` : map.fill?.left ? `今月の分は全部終わりました（続きは仕上げの復習、あと${map.fill.left}回。その後にハイレベル）` : '今月の分は全部終わりました（続きはボーナスとハイレベル）'}${mfix ? `<br>まちがい直しが${mfix}問残っています（直すと4つ目の節目）` : ''}${map.rest?.length || map.restRev ? `<br><small>前の月の残り ${map.rest.reduce((t, r) => t + r.left, map.restRev || 0)}回（今月の分の後に出ます）</small>` : ''}</p>${map.subs.map(x => `<div class="prow"><span>${SUBJECTS[x.s].n}</span><span class="track"><i style="width:${x.total ? x.n / x.total * 100 : 100}%;background:${SUBJECTS[x.s].c}"></i></span><b>${x.n}</b><small>/ ${x.total}回</small></div>`).join('')}${map.rev?.total ? `<div class="prow"><span>復習</span><span class="track"><i style="width:${map.rev.n / map.rev.total * 100}%;background:#c2410c"></i></span><b>${map.rev.n}</b><small>/ ${map.rev.total}回</small></div>` : ''}<p class="small">${map.rev?.total ? '平日に1日10〜15分で終わる回数です。土日と祝日は数えません（やった分は進みます）。' : '回数は、今月の単元の問題の数から決まります。'}1回は3〜5分の見こみです（計算の値で、子どもで測ったものではありません）。</p></div>
-      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。かしコインは今 ${kid.coins}枚。</p></div></div>`;
+      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。</p></div></div>`;
   } else if (tab === 'days' && day) {
     const D = rep.days.get(day), all = D?.answers || [], list = only ? all.filter(e => e.result !== 'ok') : all, dd = kid.days[day] || { sec: 0, n: 0, ok: 0 };
     pane.innerHTML = `<p><button class="btn" data-act="alldays">${ICON.back}日の一覧</button></p><h2>${MD(day)}　<span class="pill ${STAT[dayStatus(rep, day)][1]}">${STAT[dayStatus(rep, day)][0]}</span></h2><p>${hm(dd.sec)}、${dd.n}問中 ${dd.ok}問を1回で正解${dd.les ? `。レッスン ${times(dd)}` : ''}</p>${D?.sessions.size ? `<ul class="plain sess">${[...D.sessions.values()].map(x => { const l = (x.start || x.end).les; return `<li><span>${x.start ? clock(x.start) : '？'}〜${x.end ? clock(x.end) : ''}　${l ? lesName(l) : (x.start || x.end).daily ? 'きょうの学習' : '自由な練習'}</span><small>${x.end?.done ? '終わりまで' : '途中まで'}</small></li>`; }).join('')}</ul>` : ''}${D?.lessons.length ? `<p class="small">読んだ説明：${[...new Set(D.lessons.map(l => unitName(l.unitId)))].join('、')}</p>` : ''}${D?.tests.map(t => `<p><b>まとめテスト</b> ${unitName(t.unitId)}：${t.score} / ${t.total}</p>`).join('') || ''}
@@ -3666,11 +3713,11 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   } else if (tab === 'set') {
     const c = kid.settings; pane.innerHTML = `<div class="cols"><div class="card"><h2>学校の進み具合（今ここ）</h2><p class="small">ふだんは月に合わせて自動で選びます。学校とずれている時だけ、今習っている単元を選んでください。その後のずれも自動で続きます。</p>${subjectsFor(g).map(x => `<label class="row">${SUBJECTS[x].n}<select data-now="${x}"><option value="">自動（月に合わせる）</option>${app.content.units.filter(u => u.subject === x).map(u => `<option value="${u.unitId}" ${c.now[x]?.unitId === u.unitId ? 'selected' : ''}>${u.grade !== g ? `小${u.grade} ` : ''}${esc(plainText(u.title))}${u.ready ? '' : '（準備中）'}</option>`).join('')}</select></label>`).join('')}</div>
       <div class="card"><h2>先取り</h2>${subjectsFor(g).map(x => `<div class="row"><span>${SUBJECTS[x].n}</span><div class="seg sm">${[[0, '学校と同じ'], [1, '1か月'], [4, '1学期']].map(([n, t]) => `<button data-act="ahead" data-s="${x}" data-n="${n}" aria-pressed="${(c.ahead[x] || 0) === n}">${t}</button>`).join('')}</div></div>`).join('')}</div>
-      <div class="card"><h2>かしコイン ${coin} ${kid.coins}枚</h2><p class="small">レッスンを1回終えると1〜5枚。1回で正解した分と、まちがえた後に直せた分で決まります。${kid.hero?.spent ? `これまでにヒーローの強化で${kid.hero.spent}枚使いました。` : ''}1日の上限：</p><div class="seg sm">${[10, 20, 30].map(n => `<button data-act="cap" data-n="${n}" aria-pressed="${c.coinCap === n}">${n}枚</button>`).join('')}</div><p class="small">使い道は、ヒーローの見た目とわざの強化です。強くなっても問題は変わりません。</p><h2>ヒーローのたたかい</h2><p class="small">正解した時の1秒以内の演出、おまけシーン、ホウルガ王の挑戦をまとめて出すか選べます。</p><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="bat" data-v="${v}" aria-pressed="${(c.battle !== false) === v}">${t}</button>`).join('')}</div></div><div class="card"><h2>音（この端末だけ）</h2>${audioRows(kid, (a, b) => b)}<p class="small">子どもの端末の音は、その端末で変えます（子どものホームの上の、音のボタンでも変えられます）。</p></div>
+      <div class="card"><h2>ヒーローのたたかい</h2><p class="small">正解した時の1秒以内の演出、おまけシーン、ホウルガ王の挑戦をまとめて出すか選べます。</p><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="bat" data-v="${v}" aria-pressed="${(c.battle !== false) === v}">${t}</button>`).join('')}</div></div><div class="card"><h2>音（この端末だけ）</h2>${audioRows(kid, (a, b) => b)}<p class="small">子どもの端末の音は、その端末で変えます（子どものホームの上の、音のボタンでも変えられます）。</p></div>
       <div class="card"><h2>名前と学年</h2>${kidForm({ name: kid.name, grade: g, color: kid.color }, 0)}<div class="btns"><button class="btn main" data-act="ren">変える</button><button class="btn danger" data-act="del">この子を外す</button></div></div></div><p class="small">ここで変えたことは、音のほかは、つないである全部の端末に届きます。</p>`;
     audioActs(pane); pane.querySelectorAll('[data-now]').forEach(x => { x.onchange = () => { emit(kid, 'set', { k: 'now.' + x.dataset.now, v: nowSetting(kid, app.content.units.find(u => u.unitId === x.value), T), who: s.viewer }); toast('変えました'); }; });
   } else {
-    pane.innerHTML = `<div class="cols"><div class="card"><h2>ほかの端末とつなぐ</h2><p class="syncline">${syncLine()}</p>${linkForm()}<div class="btns"><button class="btn main" data-act="link">${s.link ? 'つなぎ直す' : 'つなぐ'}</button>${s.link ? '<button class="btn" data-act="sync">今すぐそろえる</button><button class="btn" data-act="cut">つなぐのをやめる</button>' : ''}</div><p class="small">つなぐと、名前・問題と答え・評価が受け口に送られます。</p></div><div class="card"><h2>記録の控え</h2><p>${book.volatile ? '<b>この開き方では記録が残りません。</b>' : `この端末に ${book.log.size}件の記録があります。`}月に1回くらい、控えを書き出しておくと安心です。</p><p class="small">前に書き出した日：${s.exportedAt || 'まだ'}</p><div class="btns"><button class="btn main" data-act="exp">控えを書き出す</button><button class="btn" data-act="imp">控えを読み込む</button></div></div><div class="card"><h2>ホーム画面に追加（iPhone・iPad）</h2><p>Safari の共有ボタン →「ホーム画面に追加」。通信がなくても使えます。追加しないで長く開かないと、Safari が記録を消すことがあります。</p><p><b>親のスマホ</b>では <a href="oya.html">おうちの人だけの入口</a> を開いてから追加してください。</p></div>
+    pane.innerHTML = `<div class="cols">${canFresh() ? `<div class="card freshcard"><h2>はじめからにする</h2><p>お子さん全員の、進み・今月の％・ゴールド・強化・レベル・ランクを、最初に戻します。</p><p class="small">名前と学年・暗証番号・つなぐ設定・プールに入れた金額は残ります。前の記録は消えずに、記録帳に残ります。</p><div class="btns"><button class="btn main" data-act="fresh">はじめからにする</button></div></div>` : ''}<div class="card"><h2>ほかの端末とつなぐ</h2><p class="syncline">${syncLine()}</p>${linkForm()}<div class="btns"><button class="btn main" data-act="link">${s.link ? 'つなぎ直す' : 'つなぐ'}</button>${s.link ? '<button class="btn" data-act="sync">今すぐそろえる</button><button class="btn" data-act="cut">つなぐのをやめる</button>' : ''}</div><p class="small">つなぐと、名前・問題と答え・評価が受け口に送られます。</p></div><div class="card"><h2>記録の控え</h2><p>${book.volatile ? '<b>この開き方では記録が残りません。</b>' : `この端末に ${book.log.size}件の記録があります。`}月に1回くらい、控えを書き出しておくと安心です。</p><p class="small">前に書き出した日：${s.exportedAt || 'まだ'}</p><div class="btns"><button class="btn main" data-act="exp">控えを書き出す</button><button class="btn" data-act="imp">控えを読み込む</button></div></div><div class="card"><h2>ホーム画面に追加（iPhone・iPad）</h2><p>Safari の共有ボタン →「ホーム画面に追加」。通信がなくても使えます。追加しないで長く開かないと、Safari が記録を消すことがあります。</p><p><b>親のスマホ</b>では <a href="oya.html">おうちの人だけの入口</a> を開いてから追加してください。</p></div>
       <div class="card"><h2>子どもを足す・暗証番号</h2><div class="btns"><button class="btn" data-act="add">子どもを足す</button></div><label>新しい暗証番号 ${digits()}</label><div class="btns"><button class="btn" data-act="pin">番号を変える</button></div><h2>この端末から消す</h2><div class="btns"><button class="btn danger" data-act="wipe">この端末の記録を全部消す</button></div></div><div class="card"><h2>このアプリについて</h2><p class="small">書き順のデータ：<a href="https://kanjivg.tagaini.net/" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel、<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>。使う字だけを取り出し、座標を丸めています。取り出したデータも同じ条件です。</p><p class="small">問題・プログラムと、敵や図の絵は、このアプリのために作ったものです。ヒーロー、ホウルガ王、ドクター・モヤンの絵は、画像生成 AI（Higgsfield）で作り、背景をぬいて一部を直したものです。敵のロボット、背景、ランクの印、コイン、宝箱、アプリのアイコンは、画像生成 AI（FLUX.2 klein）で作りました。読み上げは端末の声を使います。</p></div></div>`;
   }
   acts(el, { ...(tab === 'gold' ? goldActs(kid, pane, again) : {}),
@@ -3678,12 +3725,17 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     mark: b => { const f = b.closest('[data-ref]'), a = book.log.get(f.dataset.ref), y = scrollY; emit(kid, 'mark', { ref: a.id, key: a.key, who: s.viewer, mark: b.dataset.m, text: $(f, '.cm').value.trim() }); again().then(() => scrollTo(0, y)); toast('評価を残しました'); },
     exam: () => { const v = Number($(pane, '.ex-v').value.normalize('NFKC').trim() || NaN), d = $(pane, '.ex-d').value || T, x = $(pane, '.ex-s').value; if (!(v >= 20 && v <= 85)) return toast('偏差値は20〜85で入れてください'); if (d > T) return toast('受けた日が先の日付です'); const r = emit(kid, 'exam', { s: x, v, d, name: $(pane, '.ex-n').value.trim() || undefined, who: s.viewer }); again(); toast(r.void ? 'まだランクが決まっていません' : '入れました。次の学習の終わりにランクへ出ます'); },
     exoff: b => { emit(kid, 'exam', { s: b.dataset.s, v: null, d: T, who: s.viewer }); again(); toast('合わせるのをやめました'); },
-    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, cap: b => { emit(kid, 'set', { k: 'coinCap', v: +b.dataset.n, who: s.viewer }); again(); }, bat: b => { emit(kid, 'set', { k: 'battle', v: b.dataset.v === 'true', who: s.viewer }); again(); },
+    ahead: b => { emit(kid, 'set', { k: 'ahead.' + b.dataset.s, v: +b.dataset.n, who: s.viewer }); again(); }, bat: b => { emit(kid, 'set', { k: 'battle', v: b.dataset.v === 'true', who: s.viewer }); again(); },
     ren: () => { const f = readForm($(pane, '.kidform')); if (!f.name) return toast('名前を入れてください'); emit(kid, 'kid', { name: f.name, color: f.color, entry: f.grade === g ? kid.entry : entryForGrade(f.grade, T) }); toast('変えました'); again(); },
     del: async () => { if (await modal(`<h2>「${esc(kid.name)}」を外しますか？</h2><p>つないである全部の端末で、一覧から消えます。元に戻せません。記録の中身は記録帳に残ります。</p>`, [{ t: 'やめる', v: false, cls: 'main' }, { t: '外す', v: true, cls: 'danger' }])) { emit(kid, 'kid', { gone: true }); s.kids = s.kids.filter(k => k !== kid); app.kid = null; save(); s.kids.length || parentOnly ? go('parent') : go('setup'); } },
     add: () => { const k = addKid({ name: `${s.kids.length + 1}人目`, color: 'leaf', entry: entryForGrade(1, T) }); go('parent', { tab: 'set', id: k.id }); },
     pin: () => { const v = $(pane, '.pinbox').value; if (!/^\d{4}$/.test(v)) return toast('4けたの数字を入れてください'); setPin(v); save(); $(pane, '.pinbox').value = ''; toast('番号を変えました'); },
     link: async () => { if (await doLink(pane)) go('parent', { tab: s.kids.length ? 'data' : 'look' }); }, sync: async () => { await book.sync.run(); again(); }, cut: async () => { await connect(null); again(); },
+    fresh: async b => {
+      b.disabled = true; await book.sync.run(); const st = book.sync.status(); if (st.on && st.error) { toast('ほかの端末の記録を読めませんでした。通信を確かめて、もう一度押してください'); return again(); }
+      const rows = s.kids.map(k => { const i = goldInfo(k, today()); return { k, i, had: i.given + (k.gold?.cut || 0) }; });
+      if (await modal(`<h2>全員を、はじめからにしますか？</h2><ul class="plain fresh">${rows.map(({ k, i, had }) => `<li><span>${esc(k.name)}</span><b>承認ずみのゴールド ${had}円${i.wait ? `・返事待ち ${i.wait}円` : ''}</b></li>`).join('')}</ul><p>${rows.some(r => r.had) ? '承認ずみの分は、二重にならないよう、シーズンの額から先に引きます。' : '承認したゴールドはありません。'}${rows.some(r => r.i.wait) ? '返事待ちの申し込みは、取り消しになります。' : ''}</p><p class="small">進み・ゴールド・強化・レベル・ランクが、つないである全部の端末で最初に戻ります。この画面から元には戻せません。</p>`, [{ t: 'やめる', v: false }, { t: 'はじめからにする', v: true, cls: 'main' }])) { await restart(s.viewer); toast('はじめからにしました'); } again();
+    },
     wipe: async () => { if (await modal(`<h2>この端末の記録を全部消しますか？</h2><p>名前・記録・暗証番号・つなぐ設定が、この端末から消えます。元に戻せません。${book.sync.status().on ? 'ほかの端末と受け口の記録は残ります。' : '控えがなければ、記録はなくなります。'}</p>`, [{ t: 'やめる', v: false, cls: 'main' }, { t: '全部消す', v: true, cls: 'danger' }])) { await wipe(); location.reload(); } },
   });
 });
