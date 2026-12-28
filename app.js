@@ -398,6 +398,8 @@ const DAY_MIN = 10, DAY_MAX = 15;
 const SPARE = 4;
 /** お試しの12月（4日分だけ）の時 */
 const SPARE_SHORT = 0;
+/** お試しシーズンの1日の回数（2026-12-29 から）。12/25〜12/28 の本当の記録（小5 1問16秒、小1 1問30秒）で、1日10分くらいになる回数。学年ごと。月の分・節目・ゴールドの額は変わらない */
+const REAL_FROM = '2026-12-29', REAL_TO = '2027-03-31', REAL_GOAL = { 1: 4, 5: 5 };
 /** その日数でわった1日の分数：多い月は MONTH_MAX までへらし、少ない月は「ふくしゅう」を足して MONTH_MIN に届かせる */
 const MONTH_MAX = 13, MONTH_MIN = 12;
 /** ふくしゅう1回の秒 */
@@ -407,7 +409,7 @@ const GOAL_SEC_OLD = 600, GOAL_SEC_NEW = 780;
 /** 2026年12月27日からは11分。13分だと、12分で2回終わった日に3回目へ進み、15分を大きくこえるため（過ぎた日の達成は変えない） */
 const goalSec = day => day >= '2026-12-27' ? 660 : GOAL_SEC_NEW;
 
-return { SEC, READ, SIDE, AGAIN, DAY_MIN, SPARE, SPARE_SHORT, MONTH_MAX, REVIEW_SEC, GOAL_SEC_OLD, goalSec, TEST_AGAIN, MONTH_MIN };
+return { SEC, READ, SIDE, AGAIN, DAY_MIN, SPARE, SPARE_SHORT, REAL_FROM, MONTH_MAX, REVIEW_SEC, GOAL_SEC_OLD, goalSec, TEST_AGAIN, MONTH_MIN, REAL_TO, REAL_GOAL };
 })();
 const mjs_core_workday_js = (() => {
 // 学習する日の数え方：平日だけ。土日・祝日・年末年始は休みで、目標にも連続の日数にも数えない（やった分は進む）。
@@ -2258,7 +2260,7 @@ return { tinyText, makeInput };
 const mjs_core_path_js = (() => {
 // 短いレッスンの道すじ：単元を「まなぶ・れんしゅう・ちょうせん・まとめテスト」に分け、今月の分、次の1回、1日の目標を決める。
 //   進みは全部、記録（log.js）を当てはめた kid から計算する。端末ごとの控えは使わないので、どの端末でも同じになる
-const { SEC } = mjs_core_time_js;
+const { SEC, REAL_FROM, REAL_TO, REAL_GOAL } = mjs_core_time_js;
 const { dayKey, addDays, gradeOf, daysBetween, monthPos, schoolYear } = mjs_core_dates_js;
 const { dueKeys, peekUnit, allVers, testDay, testGate, fixing, fixDue } = mjs_core_progress_js;
 const { subjectsFor } = mjs_core_content_js;
@@ -2269,7 +2271,7 @@ const { isRest } = mjs_core_workday_js;
 /** 1日の目標 [ふつうの回数, 時間をこえたら届く回数]。時間は記録に残った秒の合計（前の形は10分、新しい形は time.js）。
  *  新しい形では、月ごとに決まった回数。1日の途中では変えない（始めの1回の時の目標 aim を使う） */
 function goalFor(grade, day = '', content = null, kid = null) {
-  const m = isNew(day) && content?.months[grade]?.[day.slice(0, 7)]; if (!m) return grade <= 2 ? [2, 2] : [3, 2]; const n = kid?.days[day]?.aim || m.goal;
+  const m = isNew(day) && content?.months[grade]?.[day.slice(0, 7)]; if (!m) return grade <= 2 ? [2, 2] : [3, 2]; const n = kid?.days[day]?.aim || Math.max(m.goal, day >= REAL_FROM && day <= REAL_TO && REAL_GOAL[grade] || 0);
   return [n, Math.max(1, n - 1)];
 }
 function goalState(kid, day, grade, content) {
