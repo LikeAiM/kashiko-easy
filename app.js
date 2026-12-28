@@ -572,12 +572,14 @@ function makeContent(table, files) {
     const u = { ...meta, version: f.version, abs: absOf(meta), lesson: f.lesson || [], questions, practice: questions.filter(q => !q.test), tests: questions.filter(q => q.test) };
     byUnit.set(f.unitId, u); for (const q of questions) byQ.set(q.id, q);
   }
-  const months = {}; for (const g of new Set([...byUnit.values()].map(u => u.grade))) months[g] = thinYear([...byUnit.values()].filter(u => u.grade === g));
-  const units = table.map(u => ({ ...u, ready: byUnit.has(u.unitId), version: byUnit.get(u.unitId)?.version, abs: absOf(u) }))
+  const months = {}; for (const g of new Set([...byUnit.values()].map(u => u.grade))) months[g] = thinYear([...byUnit.values()].filter(u => u.grade === g && !u.only));
+  const units = table.filter(u => !u.only).map(u => ({ ...u, ready: byUnit.has(u.unitId), version: byUnit.get(u.unitId)?.version, abs: absOf(u) }))
     .sort((a, b) => a.grade - b.grade || (a.order ?? 0) - (b.order ?? 0));
   return {
     /** 2026年12月25日（お試しシーズン）からの、学年ごと・月ごとの量（year.js の thinYear） */
     months, units, unit: id => byUnit.get(id),
+    /** ハイレベルだけに使う単元（単元表の only: 'high'）。月の分・マップ・ふつうのレッスン・復習には出さない */
+    highs: [...byUnit.values()].filter(u => u.only === 'high'),
     /** 記録に残した番号（計算練習は 番号#種）から問題を出す。もうない問題は null */
     question(key) {
       const [id, seed] = key.split('#'), q = byQ.get(id); if (!q) return null;
@@ -1271,6 +1273,7 @@ function applyEvent(kid, e) {
     case 'set': { if (e.k === 'gold') return goldSet(kid, e, day); const [a, b] = e.k.split('.'); if (!b) kid.settings[a] = e.v; else if (e.v == null) delete kid.settings[a][b]; else kid.settings[a][b] = e.v; return {}; }
     case 'answer': {
       const prev = kid.q[e.key]?.last, u = touch(kid, e.unitId, day, e.ver), out = record(kid, { key: e.key, unitId: e.unitId, ver: e.ver, subject: e.subject, level: e.level }, e.result === 'free' ? 'ok' : e.result, { now, sec: e.sec, test: e.ctx === 'test', coin: e.cv !== 2 }); heroAnswer(kid, e, day, out); rankAnswer(kid, e, prev, day); goldFix(kid, e, day); fixAnswer(kid, e, day);
+      if (e.ctx === 'high' && e.result !== 'ok') { const r = kid.q[e.key]; delete r.due; delete r.box; delete r.bad; } // ハイレベルでまちがえた問題は、正解が見える復習には出さない。もう一度ハイレベルで挑戦する
       if (e.level === 3 && e.ctx !== 'high' && kid.q[e.key]?.n === 1) (kid.seen3 ||= {})[e.key] = 1; // ハイレベルより先に答えを見た応用。ハイレベルには出さない
       if (e.ctx === 'calc') { const d = dayState(kid, day); d.calc = (d.calc || 0) + 1; }
       else if (e.ctx !== 'test' && kid.q[e.key].n === 1 && !e.les) u.extra = (u.extra || 0) + 1; // レッスンの外（前の形の学習・自由な練習）で初めて解いた問題も、マップの進みに数える
@@ -2850,19 +2853,19 @@ view('heroes', (el, { show } = {}) => {
 return { fx, castName, heroPic, news, heroInfoNow, facePic, heroFig, evoNews, evoScene, foeFig, battle, bossTeam, isTeam, levelNews, kingLine, kingNews, nextFoe, omake, omakeCard, kingCard, racePlan };
 })();
 const mjs_core_high_js = (() => {
-// ハイレベル：その月の分が全部終わった後に出る、むずかしい問題の組。1つ＝応用（level 3）3問。
-//   クリアの決まり：3問とも自分の力で正解。ヒントは出ない。答え直しは、3問の中で1回だけ。できなかった組は、別の日にまた挑戦できる
+// ハイレベル：その月の分が全部終わった後に出る、むずかしい問題の組。1つ＝応用（level 3）5問（12/28 に3問から変えた。すぐ終わって稼げないように、普通の1回より少し長く）。
+//   クリアの決まり：全問を自分の力で正解。ヒントは出ない。答え直しは、1つの組の中で1回だけ。できなかった組は、別の日にまた挑戦できる。クリアするまで正解は見せず、考え方だけを出す（丸暗記でクリアできないように）。まちがえた問題は、ふつうの復習にも出さない（log.js）
 //   組は問題の並びから決まるので、どの端末でも同じ番号になる。同じ組のごほうびは1回だけ（gold.js）
 const { learnt, unitDone, wrap, monthPart } = mjs_core_path_js;
-const { shape, isNew, isTry } = mjs_core_year_js;
+const { shape, isNew, isTry, NEW_TO } = mjs_core_year_js;
 const { gradeOf, addDays } = mjs_core_dates_js;
 const { reached, capFor, goldMonths } = mjs_core_gold_js;
 
-const HIGH_N = 3, HIGH_KINDS = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'listen'];
-/** 1つの単元の組。計算の自動問題・記述・漢字の書き取りは、力をはかりにくいので使わない。3問に足りない余りは使わない */
+const HIGH_N = 5, HIGH_KINDS = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'listen'];
+/** 1つの単元の組。計算の自動問題・記述・漢字の書き取りは、力をはかりにくいので使わない。5問に足りない余りは使わない */
 function highSets(unit) { const l = unit.practice.filter(q => q.level === 3 && !q.generator && HIGH_KINDS.includes(q.type)); return Array.from({ length: Math.floor(l.length / HIGH_N) }, (_, i) => l.slice(i * HIGH_N, i * HIGH_N + HIGH_N)).map(qs => ({ id: qs[0].id, u: unit.unitId, s: unit.subject, keys: qs.map(q => q.key) })); }
 /** 今月の分が全部終わったか（ゴールドの4つ目の節目と同じ決まり）。次の月の分へ進むか、ハイレベルをやるかは、子どもが選ぶ（12/28） */
-const highOpen = (kid, content, today) => isNew(today) && (reached(kid, today.slice(0, 7), today) >= 4 || partStage(kid, content, today.slice(0, 7), today).s >= 4);
+const highOpen = (kid, content, today) => isNew(today) && today.slice(0, 7) <= NEW_TO /* 年度が終わった後は出さない（学年は6年で止まる） */ && content.units.some(u => u.ready && u.grade === gradeOf(kid, today)) /* 問題がまだない学年でも出さない */ && (reached(kid, today.slice(0, 7), today) >= 4 || partStage(kid, content, today.slice(0, 7), today).s >= 4);
 /**
  * 月の分の進み → { s 終わった節目 0〜4, n, total, left 次の節目まであと何回, fix まだ直していないまちがいの数 }
  * redo は、問題が新しくなってやり直している単元があり、前にやった分がこの月の節目に入っている時（マップの「あと何回」とずれる）
@@ -2898,11 +2901,12 @@ const checked = u => u.version > 1;
 function highList(kid, content, today) {
   const g = gradeOf(kid, today), done = kid.high || {}, last = kid.days[today]?.les?.findLast(l => l.k === 'high')?.s;
   const units = learnt(kid, content, today).filter(u => u.grade === g && (!isTry(today) || checked(u))).filter(u => { if (isTry(today) && !u.thinTry) return true; const d = unitDone(kid, u, today), s = shape(u, today); return d.learn >= s.learn.length && d.drill >= s.drill.length; });
-  return units.flatMap((u, i) => highSets(u).map(h => ({ ...h, w: h.keys.filter(k => kid.q[k]).length * 100 + (h.s === last ? 50 : 0) - i }))).filter(h => !done[h.id] && !tried(kid, h, today) && !h.keys.some(k => kid.seen3?.[k])).sort((a, b) => a.w - b.w);
+  const at = (g - 1) * 12 + (+today.slice(5, 7) + 8) % 12; units.push(...content.highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)); // ハイレベル専用の単元は、その月から
+  return units.flatMap((u, i) => highSets(u).map(h => ({ ...h, w: h.keys.filter(k => kid.q[k]).length * 100 + (h.s === last ? 50 : 0) - i }))).filter(h => !h.keys.some(k => done[k]) /* 3問の時にクリアした組の問題が入っていたら出さない */ && !tried(kid, h, today) && !h.keys.some(k => kid.seen3?.[k])).sort((a, b) => a.w - b.w);
 }
 function highPlan(kid, content, today, h = highList(kid, content, today)[0]) { return h ? { ...wrap(kid, content, today, { k: 'high', u: h.u, s: h.s }, [{ kind: 'high', keys: h.keys, count: h.keys.length }]), high: h.id } : null; }
 /** 答えの結果 → クリアしたか。res は 'ok' 1回で正解 / 'hint' 答え直して正解 / 'ng' */
-const highClear = res => res.length === HIGH_N && res.every(r => r === 'ok' || r === 'hint') && res.filter(r => r === 'hint').length <= 1;
+const highClear = (res, n = HIGH_N) => res.length === n && res.every(r => r === 'ok' || r === 'hint') && res.filter(r => r === 'hint').length <= 1;
 
 return { HIGH_N, highSets, highOpen, partStage, fixLeft, newSteps, highList, highPlan, highClear };
 })();
@@ -2917,7 +2921,7 @@ const { esc } = mjs_core_text_js;
 const { PARENTS, replay, dayOf } = mjs_core_log_js;
 const { powerTeam, goldInfo, goldSigns, goldAsks, stepYen, highPrice, canBack, askTrouble, monthCap, capFor, yearFor, boostOf, YEAR_MAX, STEPS, goldBar } = mjs_core_gold_js;
 const { restOf, poolLow, HIGH_MAX, POOL_MAX, HIGH_STEPS } = mjs_core_pool_js;
-const { partStage, highOpen, highList, newSteps } = mjs_core_high_js;
+const { partStage, highOpen, HIGH_N, highList, newSteps } = mjs_core_high_js;
 const { boostKind, BOOST_FORM } = mjs_core_boost_js;
 const { NEW_FROM, NEW_TO, YEAR_FROM, TRY_MONTHS, isNew, isTry } = mjs_core_year_js;
 const { subjectsFor } = mjs_core_content_js;
@@ -2990,7 +2994,7 @@ function highTag(kid) {
 /** ホームとマップの札。今月の分とまちがい直しが終わると出る */
 function highCard(kid) {
   const T = today(); if (!isNew(T) || !highOpen(kid, app.content, T)) return ''; const n = highList(kid, app.content, T).length, i = goldInfo(kid, T), can = i.on && canBack(i).length;
-  return `<section class="card hicard"><div class="hih">${ICON.bolt}<div><h2>${L('ハイレベル', 'ハイレベル')}</h2><p class="small">${L('むずかしい 3もん。ぜんぶ できたら クリア！', '難しい3問。全部できたらクリア！')}</p></div></div>${highTag(kid)}${n ? `<button class="btn main big wide" data-act="high">${L('ちょうせんする', '挑戦する')}</button>` : `<p>${L('いま できる ぶんは ぜんぶ やったよ。また こんど！', '今できる分は全部やったよ。また今度！')}</p>`}${can ? `<button class="btn wide" data-act="gold">${ICON.back}${L('ゴールドを もどして ブースト', 'ゴールドをもどしてブースト')}</button>` : ''}</section>`;
+  return `<section class="card hicard"><div class="hih">${ICON.bolt}<div><h2>${L('ハイレベル', 'ハイレベル')}</h2><p class="small">${L(`むずかしい ${HIGH_N}もん。ぜんぶ できたら クリア！`, `難しい${HIGH_N}問。全部できたらクリア！`)}</p></div></div>${highTag(kid)}${n ? `<button class="btn main big wide" data-act="high">${L('ちょうせんする', '挑戦する')}</button>` : `<p>${L('いま できる ぶんは ぜんぶ やったよ。また こんど！', '今できる分は全部やったよ。また今度！')}</p>`}${can ? `<button class="btn wide" data-act="gold">${ICON.back}${L('ゴールドを もどして ブースト', 'ゴールドをもどしてブースト')}</button>` : ''}</section>`;
 }
 
 /** 「はじめからにする」の後、子に1回だけ伝える（この端末で1回） */
@@ -3278,7 +3282,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   /** 全部の答えの数 [1回で, ヒントか1回まちがえて, 2回以上まちがえて, まちがい]。途中でやめた前の分も入る */
   const tally = () => { const r = plan.steps.flatMap(s => s.res), late = plan.steps.reduce((t, s) => t + (s.late || 0), 0), n = k => r.filter(x => x === k).length; return [n('ok') + n('free'), n('hint') - late, late, n('ng')]; };
   /** 新しい形：読まずに押しただけの回・時計がもどっていた回・ハイレベルの結果 */
-  const marks = done => { if (!done || !les || !isNew(today())) return {}; const ym = today().slice(0, 7), ok = plan.high && highClear(plan.steps[0].res), p = plan.high && highPrice(kid, ym, goldInfo(kid, today()).power); return { f: tooFast(tally(), plan.spent || 0) ? 1 : undefined, ck: clockBack(new Date(), lastAt(kid)) ? 1 : undefined, high: plan.high ? { id: plan.high, ok: ok ? 1 : 0, y: p.y } : undefined }; };
+  const marks = done => { if (!done || !les || !isNew(today())) return {}; const ym = today().slice(0, 7), ok = plan.high && highClear(plan.steps[0].res, plan.steps[0].count), p = plan.high && highPrice(kid, ym, goldInfo(kid, today()).power); return { f: tooFast(tally(), plan.spent || 0) ? 1 : undefined, ck: clockBack(new Date(), lastAt(kid)) ? 1 : undefined, high: plan.high ? { id: plan.high, ok: ok ? 1 : 0, y: p.y } : undefined }; };
   const end = done => { if (ended) return {}; ended = true; if (done && les) plan.ended = true; return emit(kid, 'end', { sid, daily, les, cv: 2, rp: 1, res: tally(), ...marks(done), race: plan.race && done && start.n ? { g: app.grade, n: start.n, sec: Math.min(9999, Math.round(start.sec)), miss: start.n - start.ok } : undefined, done, n: start.n, ok: start.ok, sec: Math.round((Date.now() - began) / 1000) }); };
   emit(kid, 'start', { sid, daily, les, rp: 1, steps: plan.steps.map(s => ({ kind: s.kind, unitId: s.unitId, count: s.count })) });
   const start = { n: 0, ok: 0, ups: 0, sec: 0 }, isTest = plan.steps.some(s => s.kind === 'test'), first = plan.steps.find(s => s.unitId), sub = les ? les.s : first && app.content.unit(first.unitId).subject, foe = foeFor(kid, les || { k: isTest ? 'test' : 'free', s: plan.race ? 'sansu' : sub }), lead = heroFor(sub || (plan.race ? 'sansu' : ''), les?.b), show = fx() && !plan.race && plan.steps.some(s => s.kind !== 'lesson'); news.clear(); rankNews.clear();
@@ -3316,7 +3320,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   const opening = () => { const team = isTest ? bossTeam(kid, sub) : lead; return `${battle(kid, { hero: team, foe, from: mist(), big: true })}<p class="foename">${isTest ? isTeam(team) ? L('ボスせん！ みんなが あつまった。チームわざが つかえるよ！', 'ボス戦！ 全員集合。チーム技が使えるぞ！') : L(`ボスせん！ ${castName('kokemaru')}も きてくれたよ。`, `ボス戦！ ${castName('kokemaru')}も来てくれた。`) : L(`${FOE_NAME[foe]}が あらわれた！`, `${FOE_NAME[foe]}が現れた！`)}</p>`; };
   function lessonIntro() {
     const c = lessonColor(les), [name, icon] = LESSON[les.k], part = s => ({ review: `${stepName(s)} ${s.count}${L('もん', '問')}`, lesson: L('せつめい', '説明'), unit: `${L('もんだい', '問題')} ${s.count}${L('もん', '問')}`, test: `${s.count}${L('もん', '問')}`, high: `${L('むずかしい もんだい', '難しい問題')} ${s.count}${L('もん', '問')}` }[s.kind] || `${stepName(s)} ${s.count}${L('もん', '問')}`);
-    stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L('3もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。', '3問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、3問の中で1回だけ。') : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
+    stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L(`${plan.steps[0].count}もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。`, `${plan.steps[0].count}問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、全部の中で1回だけ。`) : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
     $(stage, '[data-go]').onclick = next; enter(); scrollTo(0, 0);
   }
   function endStep() {
@@ -3382,7 +3386,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
       if (g.ok) { over = true; input.show(true); return finishQ(tries === 0 && hints === 0 && !assisted ? 'ok' : 'hint', v); }
       tries++; streak = 0;
       if (tries < max) { if (high) s.redo = 1; wrong.push(said(q, v)); play('ng'); stage.querySelector('.input').animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 90, iterations: 3 }); if (high) hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！ こたえなおしは この 1かいだけ。よく みて みよう。', 'おしい。答え直しはこの1回だけ。よく見直してみよう。')}</p></div>`); else if (hints < (q.hints?.length || 0)) addHint(); else hintBox.insertAdjacentHTML('beforeend', `<div class="hint near"><p>${L('おしい！ もういちど かんがえてみよう。', 'おしい。もう一度考えてみよう。')}</p></div>`); input.reset(); return; }
-      over = true; input.show(false); finishQ('ng', v);
+      over = true; if (high) $(stage, '.input').inert = true; else input.show(false); finishQ('ng', v); // ハイレベルは、正解を見せない
     };
     input = null;
     const mk = makeInput(q, $(stage, '.input'), { change: () => { if (okB && input) okB.disabled = over || !input.ready(); }, submit, cleanup: f => cleanups.push(f), assisted: v => { assisted ||= v; } }); input = mk;
@@ -3408,10 +3412,11 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     function finishQ(result, v, isFree = false) {
       if (isFree && test) { done(q, s, 'ok', { ...trace(v), free: true }); return next(); }
       const before = mist(), out = done(q, s, result, { ...trace(v), free: isFree }), good = result !== 'ng', id = heroFor(q.subject, s.kind); $(stage, '.foot').remove(); streak = result === 'ok' ? streak + 1 : 0; if (!test && left() <= 0) { pace.last(); scene(tune, { soft: !good }); } if (good) play('ok', { n: Math.max(1, streak) }); else play('ng'); if (show) play(good ? 'hit' : 'guard', { id }, good ? .1 : .3);
-      const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
-      const ans = isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
+      const head = isFree ? L('かけたね！ おうちの ひとに みてもらおう。', '書けたね。おうちの人に見てもらおう。') : result === 'ok' ? L(...pick([['せいかい！', '正解！'], ['やったね！', 'その調子！'], ['ばっちり！', 'お見事！']])) : result === 'hint' ? s.kind === 'high' ? L('できたね！', 'できたね！') : L('できたね！ あした もういちど やってみよう。', 'できたね。明日もう一度出すよ。') : s.kind === 'high' ? L('おしい！ また ちょうせん しよう。', 'おしい！ また挑戦しよう。') : L('だいじょうぶ。あした また でるよ。', 'だいじょうぶ。明日また出すよ。');
+      const veil = s.kind === 'high' && result === 'ng'; // クリアするまで、正解も解説も見せない。考え方だけ
+      const ans = veil ? `<p><b>${L('かんがえかた', '考え方')}</b><br>${q.hints?.[0] ? renderText(q.hints[0]) : L('もんだいを もういちど よく よもう。', '問題をもう一度よく読もう。')}</p><p class="small">${L('こたえは、クリアするまで ひみつだよ。', '答えは、クリアするまで秘密だよ。')}</p>` : isFree ? `<p><b>${L('おてほん', '模範解答')}</b><br>${renderText(q.model)}</p>${q.points?.length ? `<p><b>${L('みる ところ', '見る点')}</b></p><ul>${q.points.map(p => `<li>${renderText(p)}</li>`).join('')}</ul>` : ''}` : result === 'ng' && q.type !== 'kanji-write' ? `<p class="right-ans"><b>${L('こたえ', '答え')}</b> ${answerHtml(q)}</p>` : '';
       const sh = document.createElement('div'); sh.className = `sheet ${isFree || result === 'ok' ? 'ok' : result}`; sh.setAttribute('role', 'status');
-      sh.innerHTML = `<div class="in"><div class="shead${show ? ' fight' : ''}">${show ? battle(kid, { hero: heroFor(q.subject, s.kind), foe, act: good ? 'hit' : 'guard', from: before, to: mist() }) : mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}${fx() && out.king ? `<p class="up">${castName('king')}「${kingLine(out.king[0])}」</p>` : ''}</div></div><div class="sbody">${q.type === 'listen' ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
+      sh.innerHTML = `<div class="in"><div class="shead${show ? ' fight' : ''}">${show ? battle(kid, { hero: heroFor(q.subject, s.kind), foe, act: good ? 'hit' : 'guard', from: before, to: mist() }) : mascot(good ? 'cheer' : 'think', kid.color)}<div><h2>${head}</h2>${out.up ? `<p class="up">${L('3もん れんぞく！ むずかしく なるよ', '3問連続正解！ 次から難しくなるよ')}</p>` : ''}${fx() && out.king ? `<p class="up">${castName('king')}「${kingLine(out.king[0])}」</p>` : ''}</div></div><div class="sbody">${q.type === 'listen' && !veil ? `<p lang="${q.lang || 'en'}"><button type="button" class="en" data-say="${q.speech.replace(/"/g, '&quot;')}">${q.speech}</button></p>` : ''}${ans}${q.explain && !veil ? `<p>${renderText(q.explain)}</p>` : ''}${q.explainSvg && !veil ? `<div class="fig">${q.explainSvg}</div>` : ''}</div><button class="btn main big" data-next>${L('つぎへ', '次へ')}</button></div>`;
       el.append(sh); stage.style.paddingBottom = sh.offsetHeight + 24 + 'px';
       const nb = $(sh, '[data-next]'); nb.focus({ preventScroll: true }); nb.onclick = () => { sh.remove(); stage.style.paddingBottom = ''; next(); };
     }
@@ -3446,7 +3451,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   /** レッスンの終わり。goal はちょうど今日の目標に届いた時 */
   function lessonFinish(goal, r) {
     const off = isRest(today()), g = goalState(kid, today(), app.grade, app.content), early = goal && g.n < g.max;
-    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${les.k === 'high' ? plan.high && highClear(plan.steps[0].res) ? L('ハイレベル クリア！', 'ハイレベル、クリア！') : L('いい ちょうせん だったね！', 'いい挑戦だった！') : goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${les.k === 'high' && !highClear(plan.steps[0].res) ? `<p>${L('この もんだいは あしたから また ちょうせん できるよ。', 'この組には、明日からまた挑戦できるよ。')}</p>` : ''}${off && !g.reached ? '' : goalDots(g)}${treasure(kid, r)}${fixNews()}${stepNews(kid, r)}${rankNewsHtml()}
+    stage.innerHTML = `<div class="center finish${goal ? ' goal' : ''}">${goal ? confetti() : ''}${goal && !show ? `<span class="goalflag">${ICON.flag}</span>` : ''}${show ? ending() : mascot('cheer', kid.color)}<h1>${les.k === 'high' ? plan.high && highClear(plan.steps[0].res, plan.steps[0].count) ? L('ハイレベル クリア！', 'ハイレベル、クリア！') : L('いい ちょうせん だったね！', 'いい挑戦だった！') : goal ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : L('1かい おわり！', '1回終わり！')}</h1>${les.k === 'high' && !highClear(plan.steps[0].res, plan.steps[0].count) ? `<p>${L('この もんだいは あしたから また ちょうせん できるよ。', 'この組には、明日からまた挑戦できるよ。')}</p>` : ''}${off && !g.reached ? '' : goalDots(g)}${treasure(kid, r)}${fixNews()}${stepNews(kid, r)}${rankNewsHtml()}
       <p class="lead">${goal ? early ? L('たくさん がんばったね！ ここで おしまいで いいよ。', '十分がんばったから、ここで達成！ 終わりにしていいよ。') : L('ここで おしまいで いいよ。やりたい ひとは もう1かい！', 'ここで終わりにしていいよ。やりたい人は、もう1回！') : off && !g.reached ? L('おやすみの ひも がんばったね！ いつでも おしまいで いいよ。', 'お休みの日も、がんばったね！ いつ終わりにしてもいいよ。') : g.reached ? aheadText(kid) || L('もくひょうの あとも がんばったね！', '目標のあとも、がんばったね！') : L(`もくひょうまで あと ${g.left}かい。`, `目標まであと${g.left}回。`)}</p>
       <div class="sums">${start.n ? `<div><b>${start.ok}<small> / ${start.n}</small></b><span>${L('いちどで せいかい', '一度で正解')}</span></div>` : ''}${start.ups ? `<div><b>${start.ups}</b><span>${L('むずかしさ アップ', '難しさアップ')}</span></div>` : ''}</div>${show ? levelNews(kid, lead) : ''}${goal ? omakeCard(kid) : ''}
       </div><div class="foot two"><button class="btn ${g.reached ? '' : 'main '}big" data-more>${moreText(kid, g) || L('つぎの 1かい', '次の1回')}</button><button class="btn ${g.reached ? 'main ' : ''}big" data-h>${g.reached ? L('おしまい', 'おしまい') : L('ひとやすみ', 'ひと休み')}</button></div>`;
