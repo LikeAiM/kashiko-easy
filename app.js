@@ -2131,6 +2131,8 @@ const mixed = (n, same) => { const base = Array.from({ length: n }, (_, i) => i)
 const face = c => typeof c === 'string' ? `<span class="tx">${renderText(c, true)}</span>` : `${c.svg ? `<span class="pic${tinyText(c.svg, 90, 70) ? ' fine' : ''}">${c.svg}</span>` : ''}${c.text ? `<span class="tx">${renderText(c.text, true)}</span>` : ''}`;
 /** 絵を幅 w・高さ h に入れた時、中の一番小さい字が9ドットより小さくなるか */
 const tinyText = (svg, w, h = 1e4) => { const m = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/.exec(svg || ''); return !!m && /<text/.test(svg) && Math.min(16, ...[...svg.matchAll(/font-size="([\d.]+)/g)].map(x => +x[1])) * Math.min(w / m[1], h / m[2]) < 9; };
+/** たてに長くて、高さ h までだと字が9pxより小さくなる図に、読める高さを付ける（class と style の続き） */
+const tall = (svg, h) => { const m = /viewBox="[-\d.]+ [-\d.]+ [\d.]+ ([\d.]+)"/.exec(svg || ''); return tinyText(svg, 1e4, h) ? ` tall" style="--fh:${Math.ceil(m[1] * 9.3 / Math.min(16, ...[...svg.matchAll(/font-size="([\d.]+)/g)].map(x => +x[1])))}px` : ''; };
 /** 横に長い絵（表など）と、2列の小さいます（幅94くらい）では中の字が読めない絵。1列にして大きく出す */
 const wide = c => { const m = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/.exec(c.svg || ''); return !!m && (m[1] / m[2] > 1.7 || tinyText(c.svg, 94)); };
 
@@ -2251,7 +2253,7 @@ function free(q, el, ctx) {
   return { ready: () => t.value.trim().length >= (q.min || 2), value: () => t.value.trim(), reset() {}, show() { t.readOnly = true; } };
 }
 
-return { tinyText, makeInput };
+return { tinyText, tall, makeInput };
 })();
 const mjs_core_path_js = (() => {
 // 短いレッスンの道すじ：単元を「まなぶ・れんしゅう・ちょうせん・まとめテスト」に分け、今月の分、次の1回、1日の目標を決める。
@@ -3233,7 +3235,7 @@ const { mascot, ICON } = mjs_ui_art_js;
 const { say, hush } = mjs_ui_sound_js;
 const { play } = mjs_ui_sfx_js;
 const { scene, hold, pacer } = mjs_ui_bgm_js;
-const { makeInput, tinyText } = mjs_ui_inputs_js;
+const { makeInput, tall, tinyText } = mjs_ui_inputs_js;
 const { renderText, plainText } = mjs_core_text_js;
 const { gradeAnswer, answerText, maxTries, choiceText, choiceName } = mjs_core_grade_js;
 const { TEST_PASS, fixing, fixUnits, isFinished } = mjs_core_progress_js;
@@ -3347,7 +3349,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     const leave = () => { if (gone && spent + sec(60) >= 3) emit(kid, 'lesson', { sid, unitId: s.unitId, sec: Math.round(spent + sec(60)), cards: i + 1, done: false }); };
     const show = () => {
       clean(); cleanups.push(leave); shown = Date.now(); const c = u.lesson[i], last = i === u.lesson.length - 1;
-      stage.innerHTML = `<article class="lesson"><p class="kicker">${renderText(u.title)}　${i + 1} / ${u.lesson.length}</p><h1>${renderText(c.title)}</h1>${c.svg ? `<div class="fig">${c.svg}</div>` : ''}<div class="body">${renderText(c.body)}</div></article><div class="foot"><button class="btn" data-p ${i ? '' : 'disabled'}>${L('まえへ', '前へ')}</button><button class="btn main" data-n>${last ? L('わかった！', 'わかった！') : L('つぎへ', '次へ')}</button></div>`;
+      stage.innerHTML = `<article class="lesson"><p class="kicker">${renderText(u.title)}　${i + 1} / ${u.lesson.length}</p><h1>${renderText(c.title)}</h1>${c.svg ? `<div class="fig${tall(c.svg, 165)}">${c.svg}</div>` : ''}<div class="body">${renderText(c.body)}</div></article><div class="foot"><button class="btn" data-p ${i ? '' : 'disabled'}>${L('まえへ', '前へ')}</button><button class="btn main" data-n>${last ? L('わかった！', 'わかった！') : L('つぎへ', '次へ')}</button></div>`;
       const count = () => { spent += sec(60); };
       $(stage, '[data-p]').onclick = () => { count(); i--; show(); };
       $(stage, '[data-n]').onclick = () => { count(); if (!last) { i++; s.card = i; save(); return show(); } emit(kid, 'lesson', { sid, unitId: s.unitId, sec: Math.round(spent), cards: u.lesson.length, done: true }); s.card = 0; s.done = s.count; plan.i++; save(); intro(); }; scrollTo(0, 0);
@@ -3361,7 +3363,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
     const c = SUBJECTS[q.subject], memo = q.subject === 'sansu' && q.type === 'number', high = s.kind === 'high', max = high ? Math.min(s.redo ? 1 : 2, maxTries(q)) : maxTries(q);
     stage.innerHTML = `<div class="q t-${q.type}${q.passage ? ' has-passage' : ''}"><section class="ask"><div class="qhead"><span class="tag" style="--c:${c.c};--s:${c.soft}">${['review', 'calc', 'kanji', 'weak'].includes(s.kind) && (les || s.kind === 'review') ? stepName(s) : test ? `${L('テスト', 'テスト')} ${s.asked.length + 1} / ${s.count}` : ['', L('きほん', '基本'), L('ふつう', '標準'), L('チャレンジ', '応用')][q.level || 1]}</span></div>
       ${q.passage ? `<div class="passage"><h2>${renderText(q.passage.title || '')}</h2>${q.passage.svg ? `<div class="scene" aria-hidden="true">${q.passage.svg}</div>` : ''}<div>${renderText(q.passage.body)}</div>${q.passage.source ? `<p class="small">${renderText(q.passage.source)}</p>` : ''}</div>` : ''}
-      <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig${tinyText(q.svg, 311, 160) ? ' fine' : ''}">${q.svg}</div>` : ''}
+      <div class="prompt${plainText(q.prompt).length <= 14 ? ' short' : ''}">${renderText(q.prompt)}</div>${q.svg ? `<div class="fig${tinyText(q.svg, 311, 160) ? ' fine' : ''}${q.type === 'number' ? tall(q.svg, 195) : ''}">${q.svg}</div>` : ''}
       ${q.type === 'listen' ? `<div class="listen"><button class="btn main big" data-say1>${ICON.sound}${L('ふつう', 'ふつう')}</button><button class="btn" data-say2>${ICON.slow}${L('ゆっくり', 'ゆっくり')}</button></div><p class="novoice" role="status">${L('おとを きくと、こたえを えらべるよ。', '音を聞くと、答えを選べます。')}</p>` : ''}
       <div class="hints" aria-live="polite"></div>${memo ? `<details class="memo"><summary>${ICON.pen}${L('けいさんメモ', '計算メモ')}</summary><canvas></canvas><button type="button" class="btn" data-wipe>${L('ぜんぶ けす', '全部消す')}</button></details>` : ''}</section>
       <section class="ans"><div class="input"></div></section></div>
