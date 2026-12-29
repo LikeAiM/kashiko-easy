@@ -1403,6 +1403,16 @@ const SAY = new Map(Object.entries({
   'おとうさんは、スーツを きて、でかけました。': 'お父さんは、スーツを着て、出かけました。',
   'きょうは、ゆうびんきょくへ いきます。': 'きょうは、郵便局へ行きます。',
   'よるの 山は、まっくらです。': '夜の山は、真っ暗です。',
+  // 小2
+  '土曜日に、家族で、動物園へ 行きます。ぼくは、パンダが 見たいです。': '土曜日に、家族で、動物園へ行きます。ぼくは、パンダが見たいです。',
+  'きのう、としょかんに、青い かさを わすれて しまいました。あした、とりに いきます。': 'きのう、図書館に、青い傘を忘れてしまいました。あした、取りに行きます。',
+  'あしたは、ずこうで、おめんを 作ります。はさみと、いろがみを もって きて ください。のりは、学校に あります。': 'あしたは、図工で、お面を作ります。ハサミと、いろがみを持ってきてください。のりは、学校にあります。',
+  'あしたは、町探検です。朝、九時に、校門の 前に 集まって ください。帽子と、水筒を 忘れないで ください。': 'あしたは、町探検です。朝、九時に、校門の前に集まってください。帽子と、水筒を忘れないでください。',
+  'わたしの ふでばこは、まるい 形です。まん中に、大きな 星が 一つ ついて います。': '私の筆箱は、丸い形です。真ん中に、大きな星が一つ付いています。',
+  'あしたは、公園で 遊ぶ つもりでした。でも、天気予報で、雨だと わかりました。だから、けんとくんの 家で 遊ぶ ことに しました。二時に、来て ください。': 'あしたは、公園で遊ぶつもりでした。でも、天気予報で、雨だと分かりました。だから、けんとくんの家で遊ぶことにしました。二時に、来てください。',
+  'こうていの すなばに、赤い てぶくろが おちて いました。おとした 人は、しょくいんしつに きて ください。': '校庭の砂場に、赤い手袋が落ちていました。落とした人は、職員室に来てください。',
+  'おつかいを おねがい。たまごと、ぎゅうにゅうを かって きてね。パンは、もう あるから、かわなくて いいよ。': 'お使いをお願い。卵と、牛乳を買ってきてね。パンは、もうあるから、買わなくていいよ。',
+  'ぼくの クラスでは、メダカを 飼って います。メダカは、大きな 音が すると びっくりします。だから、水槽を たたかないで ください。': 'ぼくのクラスでは、メダカを飼っています。メダカは、大きな音がすると、びっくりします。だから、水槽をたたかないでください。',
   // 小5
   'こちらは、体育委員会です。朝の雨で、校庭がぬれているため、今日の昼休みは、校庭で遊ぶことができません。体育館は、一年生と二年生が使います。三年生から六年生は、教室か図書室で、すごしてください。': 'こちらは、体育委員会です。朝の雨で、校庭がぬれているため、きょうの昼休みは、校庭で遊ぶことができません。体育館は、一年生と二年生が使います。三年生から六年生は、教室か図書室で、すごしてください。',
   '放送委員から、お願いがあります。来月、昼の放送で、みなさんの好きな曲を流します。流してほしい曲がある人は、紙に、曲の名前と、自分の組を書いて、職員室の前の箱に入れてください。しめ切りは、金曜日です。': '放送委員から、お願いがあります。来月、昼の放送で、みなさんの好きな曲を流します。流してほしい曲がある人は、紙に、曲の名前と、自分の組を書いて、職員室の前の箱に入れてください。締め切りは、金曜日です。',
@@ -2854,7 +2864,7 @@ const mjs_core_high_js = (() => {
 //   クリアの決まり：全問を自分の力で正解。ヒントは出ない。答え直しは、1つの組の中で1回だけ。できなかった組は、別の日にまた挑戦できる。クリアするまで正解は見せず、考え方だけを出す（丸暗記でクリアできないように）。まちがえた問題は、ふつうの復習にも出さない（log.js）
 //   組は問題の並びから決まるので、どの端末でも同じ番号になる。同じ組のごほうびは1回だけ（gold.js）
 const { learnt, unitDone, wrap, monthPart } = mjs_core_path_js;
-const { shape, isNew, isTry, NEW_TO } = mjs_core_year_js;
+const { shape, thinOf, isNew, isTry, NEW_TO } = mjs_core_year_js;
 const { gradeOf, addDays } = mjs_core_dates_js;
 const { reached, capFor, goldMonths } = mjs_core_gold_js;
 
@@ -2896,16 +2906,33 @@ const tried = (kid, h, today) => h.keys.some(k => kid.q[k]?.last === today);
 const checked = u => u.version > 1;
 /** 出せる組：まなぶ・れんしゅうが終わった今の学年の単元から。お試しシーズンは、月の分に入らない12月までの単元（学校で習いずみ）からも出すが、質の検査をしていない古い単元は使わない。ちょうせん等で先に答えを見た問題の入った組は出さない。今日やった組とクリアした組は出さない。初めての問題・最近の単元・まだやっていない教科を先に */
 function highList(kid, content, today) {
-  const g = gradeOf(kid, today), done = kid.high || {}, last = kid.days[today]?.les?.findLast(l => l.k === 'high')?.s;
-  const units = learnt(kid, content, today).filter(u => u.grade === g && (!isTry(today) || checked(u))).filter(u => { if (isTry(today) && !u.thinTry) return true; const d = unitDone(kid, u, today), s = shape(u, today); return d.learn >= s.learn.length && d.drill >= s.drill.length; });
-  const at = (g - 1) * 12 + (+today.slice(5, 7) + 8) % 12; units.push(...content.highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)); // ハイレベル専用の単元は、その月から
-  return units.flatMap((u, i) => highSets(u).map(h => ({ ...h, w: h.keys.filter(k => kid.q[k]).length * 100 + (h.s === last ? 50 : 0) - i }))).filter(h => !h.keys.some(k => done[k]) /* 3問の時にクリアした組の問題が入っていたら出さない */ && !tried(kid, h, today) && !h.keys.some(k => kid.seen3?.[k])).sort((a, b) => a.w - b.w);
+  const done = kid.high || {}, last = kid.days[today]?.les?.findLast(l => l.k === 'high')?.s;
+  return highUnits(kid, content, today).flatMap((u, i) => highSets(u).map(h => ({ ...h, w: h.keys.filter(k => kid.q[k]).length * 100 + (h.s === last ? 50 : 0) - i }))).filter(h => !h.keys.some(k => done[k]) /* 3問の時にクリアした組の問題が入っていたら出さない */ && !tried(kid, h, today) && !h.keys.some(k => kid.seen3?.[k])).sort((a, b) => a.w - b.w);
+}
+const absAt = (g, day) => (g - 1) * 12 + (+day.slice(5, 7) + 8) % 12;
+/** ハイレベルを出せる単元 */
+function highUnits(kid, content, today) {
+  const g = gradeOf(kid, today), at = absAt(g, today), units = learnt(kid, content, today).filter(u => u.grade === g && (!isTry(today) || checked(u))).filter(u => { if (isTry(today) && !u.thinTry) return true; const d = unitDone(kid, u, today), s = shape(u, today); return d.learn >= s.learn.length && d.drill >= s.drill.length; });
+  return [...units, ...content.highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)]; // ハイレベル専用の単元は、その月から
+}
+/**
+ * 親の画面に出す、まだクリアしていない回数 → { now 今出せる分（今日やって、できなかった分も入れる）, months:[{ ym, g, n }] その月に新しく出る分（今月は、これから単元を終えると出る分）, soon 今月までの合計 }
+ * これからの分は見こみ：単元の終わりの月に入れる。先に答えを見た問題の入った組と、質の検査をしていない古い単元は数えない。4月からは次の学年の分
+ */
+function highLeft(kid, content, today) {
+  const used = new Set(), out = [], ok = h => !used.has(h.id) && !h.keys.some(k => kid.high?.[k] || kid.seen3?.[k]), take = l => { let n = 0; for (const u of l) for (const h of highSets(u)) if (ok(h)) { used.add(h.id); n++; } return n; };
+  const now = take(highUnits(kid, content, today));
+  for (let ym = today.slice(0, 7); ym <= NEW_TO; ym = addDays(ym + '-28', 7).slice(0, 7)) {
+    const day = ym === today.slice(0, 7) ? today : ym + '-15', g = gradeOf(kid, day), at = absAt(g, day), n = take([...learnt(kid, content, day).filter(u => u.grade === g && checked(u) && Math.max(...(thinOf(u, day)?.abs || [0])) <= at), ...content.highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)]);
+    out.push({ ym, g, n });
+  }
+  return { now, months: out, soon: now + (out[0]?.n || 0) };
 }
 function highPlan(kid, content, today, h = highList(kid, content, today)[0]) { return h ? { ...wrap(kid, content, today, { k: 'high', u: h.u, s: h.s }, [{ kind: 'high', keys: h.keys, count: h.keys.length }]), high: h.id } : null; }
 /** 答えの結果 → クリアしたか。res は 'ok' 1回で正解 / 'hint' 答え直して正解 / 'ng' */
 const highClear = (res, n = HIGH_N) => res.length === n && res.every(r => r === 'ok' || r === 'hint') && res.filter(r => r === 'hint').length <= 1;
 
-return { HIGH_N, highSets, highOpen, partStage, fixLeft, newSteps, highList, highPlan, highClear };
+return { HIGH_N, highSets, highOpen, partStage, fixLeft, newSteps, highList, highLeft, highPlan, highClear };
 })();
 const mjs_ui_gold_js = (() => {
 // かしコインゴールド・ブースト・ハイレベルの画面：ホームの札、レッスンの終わりの知らせ、子のゴールドの画面、親の承認と金額。決まりは core/gold.js・boost.js・high.js
@@ -3650,7 +3677,7 @@ const { rate, weakUnits, dueKeys, isFinished, fixUnits, peekUnit, unitOf } = mjs
 const { nowSetting } = mjs_core_plan_js;
 const { activeUnit, goalState, monthMap, monthPct, aheadDays } = mjs_core_path_js;
 const { isNew } = mjs_core_year_js;
-const { fixLeft } = mjs_core_high_js;
+const { fixLeft, highLeft, highOpen, HIGH_N } = mjs_core_high_js;
 const { addDays, entryForGrade, gradeOf, parseDay } = mjs_core_dates_js;
 const { PARENTS, dayOf } = mjs_core_log_js;
 const { rankInfo, rankAdvice, peekRank, measured, TIER_NAME } = mjs_core_rank_js;
@@ -3767,6 +3794,12 @@ function rankPane(kid, rep, g, T, weak) {
 }
 const syncLine = () => { const s = book.sync.status(); return !s.on ? 'ほかの端末とは、まだつないでいません。' : s.error ? `つながりません（${esc(s.error)}）。まだ送っていない記録 ${s.unsent}件は、つながった時に送ります。` : s.unsent ? `送っていない記録が ${s.unsent}件あります。` : `そろっています（${s.last ? new Date(s.last).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : 'これから'}）。`; };
 
+/** ハイレベルの残り：まだクリアしていない回数。少なくなったら、問題を足す合図を出す */
+const HIGH_LOW = 10;
+function highCardP(kid, T) {
+  if (!isNew(T)) return ''; const h = highLeft(kid, app.content, T); if (!h.months.length) return ''; const g = gradeOf(kid, T), [m0, ...next] = h.months, rest = next.filter(m => m.n), line = (t, n, s = '') => `<li><span>${t}${s ? `<br><small>${s}</small>` : ''}</span><b>${n}回</b></li>`;
+  return `<div class="card hleft"><h2>ハイレベルの残り</h2><p>まだクリアしていない回数（1回は${HIGH_N}問）</p>${h.soon < HIGH_LOW ? `<p class="warn">今月までの残りが、${HIGH_LOW}回より少なくなりました。問題を足す時期です。</p>` : ''}<ul class="plain">${line('<b>今出せる分</b>', h.now, highOpen(kid, app.content, T) ? '' : '今月の分を全部終えると、挑戦できます')}${line(`${+m0.ym.slice(5)}月にこれから出る分`, m0.n, m0.n ? '今習っている単元を終えると出ます' : '')}${rest.map(m => line(`${+m.ym.slice(5)}月に出る分${m.g !== g ? `（小${m.g}）` : ''}`, m.n)).join('')}</ul><p class="small">「出る分」は見こみです。作って検査が終わった問題だけを数えています。${rest.some(m => m.g !== g) ? '4月に学年が上がると、前の学年の残りは出なくなります。' : ''}</p></div>`;
+}
 /** 「はじめからにする」は、12月中に1回だけ */
 const canFresh = () => today() < '2027-01-01' && store.state.kids.some(k => !k.fresh);
 view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
@@ -3782,7 +3815,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     pane.innerHTML = `${waitCount(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ゴールドの申し込みが ${waitCount(kid)}件あります</button>` : ''}${prizeWait(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ランクのお祝いの候補が ${prizeWait(kid)}件あります</button>` : ''}${poolNote(kid)}<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><p>レッスン <b>${times(d) || '0回'}</b>${fixUnits(kid, app.content).length ? `・テストの直しを待っている単元 ${fixUnits(kid, app.content).length}つ（「評価」）` : ''}${gs.reached ? '' : isRest(T) ? '・今日は休みの日（目標なし）' : `・目標まであと${gs.left}回`}</p><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
       <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><p>レッスン <b>${w.les}回</b></p><ul class="week">${week.map((k, i) => `<li class="${{ goal: 'st', done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${/goal|done/.test(dayStatus(rep, k)) ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
       <div class="card"><h2>${map.month}月の進み具合</h2><p class="mpct">今月の分 <b>${monthPct(map)}<i>%</i></b> 終わり</p><p><b>${map.n}</b> / ${map.total}回　${map.left ? `あと${map.left}回` : isNew(T) ? '今月の分は全部終わりました（続きは次の月の分か、ハイレベル。進めるのは次の月までで、その後は復習とハイレベルです。先に進んだ分のゴールドは、その月になってから出ます）' : '今月の分は全部終わりました（続きはボーナス）'}${aheadDays(kid, app.content, T) ? `<br><b>${aheadDays(kid, app.content, T)}日分、先へ進んでいます</b>` : ''}${mfix ? `<br>まちがい直しが${mfix}問残っています（直すと4つ目の節目）` : ''}${map.rest?.length || map.restRev ? `<br><small>前の月の残り ${map.rest.reduce((t, r) => t + r.left, map.restRev || 0)}回（今月の分の後に出ます）</small>` : ''}</p>${map.subs.map(x => `<div class="prow"><span>${SUBJECTS[x.s].n}</span><span class="track"><i style="width:${x.total ? x.n / x.total * 100 : 100}%;background:${SUBJECTS[x.s].c}"></i></span><b>${x.n}</b><small>/ ${x.total}回</small></div>`).join('')}${map.rev?.total ? `<div class="prow"><span>復習</span><span class="track"><i style="width:${map.rev.n / map.rev.total * 100}%;background:#c2410c"></i></span><b>${map.rev.n}</b><small>/ ${map.rev.total}回</small></div>` : ''}<p class="small">${map.rev?.total ? '平日に1日10〜15分で終わる回数です。土日と祝日は数えません（やった分は進みます）。' : '回数は、今月の単元の問題の数から決まります。'}1回は3〜5分の見こみです（計算の値で、子どもで測ったものではありません）。</p></div>
-      <div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。</p></div></div>`;
+      ${highCardP(kid, T)}<div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。</p></div></div>`;
   } else if (tab === 'days' && day) {
     const D = rep.days.get(day), all = D?.answers || [], list = only ? all.filter(e => e.result !== 'ok') : all, dd = kid.days[day] || { sec: 0, n: 0, ok: 0 };
     pane.innerHTML = `<p><button class="btn" data-act="alldays">${ICON.back}日の一覧</button></p><h2>${MD(day)}　<span class="pill ${STAT[dayStatus(rep, day)][1]}">${STAT[dayStatus(rep, day)][0]}</span></h2><p>${hm(dd.sec)}、${dd.n}問中 ${dd.ok}問を1回で正解${dd.les ? `。レッスン ${times(dd)}` : ''}</p>${D?.sessions.size ? `<ul class="plain sess">${[...D.sessions.values()].map(x => { const l = (x.start || x.end).les; return `<li><span>${x.start ? clock(x.start) : '？'}〜${x.end ? clock(x.end) : ''}　${l ? lesName(l) : (x.start || x.end).daily ? 'きょうの学習' : '自由な練習'}</span><small>${x.end?.done ? '終わりまで' : '途中まで'}</small></li>`; }).join('')}</ul>` : ''}${D?.lessons.length ? `<p class="small">読んだ説明：${[...new Set(D.lessons.map(l => unitName(l.unitId)))].join('、')}</p>` : ''}${D?.tests.map(t => `<p><b>まとめテスト</b> ${unitName(t.unitId)}：${t.score} / ${t.total}</p>`).join('') || ''}
