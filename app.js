@@ -159,7 +159,8 @@ function fracSum(p, r, sign) {
   const L = lcm(a.d, b.d), x = a.n * L / a.d, y = b.n * L / b.d, v = sign > 0 ? add(a, b) : sub(a, b), s = sign > 0 ? '＋' : '−', t = x + sign * y;
   return { prompt: `${B(a)} ${s} ${B(b)} ＝`, answer: F(v), check: `${F(a)}${sign > 0 ? '+' : '-'}${F(b)}`, hints: p.same ? ['分母が同じだから、分子だけ計算しよう。', '答えは{約分|やくぶん}できるかな？'] : [`分母を ${a.d} と ${b.d} の最小{公倍数|こうばいすう}にそろえよう。`, `分母を ${L} にすると {${x}/${L}} ${s} {${y}/${L}}。`], explain: `{${x}/${L}}${s}{${y}/${L}}＝{${t}/${L}}${v.d !== L ? `。{約分|やくぶん}して ${B(v)}` : ''}。` };
 }
-const pun = m => '013468'.includes(String(m).slice(-1)) ? 'ぷん' : 'ふん'; // 10ぷん・15ふん
+/** 「ぷん」か「ふん」か。10ぷん・15ふん。画面の時間（約○分）にも使う */
+const pun = m => '013468'.includes(String(m).slice(-1)) ? 'ぷん' : 'ふん';
 function clockSvg(h, m) {
   const at = (deg, len) => { const t = deg * Math.PI / 180; return [(100 + len * Math.sin(t)).toFixed(1), (100 - len * Math.cos(t)).toFixed(1)]; };
   let s = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="94" fill="#fff" stroke="#1d2b4f" stroke-width="5"/>';
@@ -176,7 +177,7 @@ function instantiate(q, seed) {
   return { ...q, ...made, prompt: q.prompt ? `${q.prompt}\n${made.prompt}` : made.prompt, type: 'number', key: `${q.id}#${seed}`, generator: undefined };
 }
 
-return { rng, GENERATORS, clockSvg, instantiate };
+return { rng, GENERATORS, pun, clockSvg, instantiate };
 })();
 const mjs_core_progress_js = (() => {
 // 1人分の記録と、間違い直し・難しさ・かしコインの決まり。
@@ -601,6 +602,17 @@ const subjectsFor = grade => grade <= 2 ? ['kokugo', 'sansu'] : ['kokugo', 'sans
 /** 1年生の4月を0とした月の通し番号 */
 const absOf = u => (u.months?.length ? u.months : [4]).map(m => (u.grade - 1) * 12 + monthPos(m));
 
+/**
+ * これから出す問題を選ぶ時の content。過ぎた月に習い、もう使わないことにした単元（単元表の off: 使わなくなった日。おうちの決まり 2027-01-01）を外す。復習・まちがい直し・ハイレベル・自由練習にも出さない
+ *   記録の表示と、過ぎた月のゴールドの計算には、元の content を使う（消さないので、もどせる）。off の次の4月からは、上の学年の子にだけ効く
+ */
+const MEMO = new WeakMap();
+function usable(content, grade, day) {
+  if (content.all) return content; let memo = MEMO.get(content); if (!memo) MEMO.set(content, memo = {}); const k = `${grade}.${day}`; if (memo[k]) return memo[k];
+  const off = u => !!u?.off && day >= u.off && (day < `${u.off.slice(0, 4)}-04-01` || u.grade < grade); if (!content.units.some(off) && !content.highs.some(off)) return memo[k] = content;
+  return memo[k] = { ...content, all: content, units: content.units.filter(u => !off(u)), highs: content.highs.filter(u => !off(u)), unit: id => { const u = content.unit(id); return off(u) ? undefined : u; }, question: key => { const q = content.question(key); return q && off(content.unit(q.unitId)) ? null : q; } };
+}
+
 function makeContent(table, files) {
   const byUnit = new Map(), byQ = new Map();
   for (const f of files) {
@@ -627,7 +639,7 @@ function makeContent(table, files) {
   };
 }
 
-return { SUBJECTS, subjectsFor, makeContent };
+return { SUBJECTS, subjectsFor, usable, makeContent };
 })();
 const mjs_core_rank_js = (() => {
 // ランク：教科ごとと総合の7段。記録（log.js）を当てはめた kid.rank から決まる。どの端末でも同じになる。
@@ -2336,7 +2348,7 @@ const { SEC, REAL_FROM, REAL_TO, REAL_GOAL, QUOTA_FROM, PACE } = mjs_core_time_j
 const { reviewN, sideN } = mjs_core_tune_js;
 const { dayKey, addDays, gradeOf, daysBetween, monthPos, schoolYear } = mjs_core_dates_js;
 const { dueKeys, peekUnit, allVers, testDay, testGate, fixing, fixDue } = mjs_core_progress_js;
-const { subjectsFor } = mjs_core_content_js;
+const { subjectsFor, usable } = mjs_core_content_js;
 const { currentUnit, targetAbs, isKanjiUnit, WEIGHT } = mjs_core_plan_js;
 const { shape: yearShape, lessonSec, share, isNew, isTry, seasonFrom, TRY_MONTHS, NEW_FROM, YEAR_FROM, NEW_TO, planTo, dayGoal } = mjs_core_year_js;
 const { isRest, workdays } = mjs_core_workday_js;
@@ -2428,6 +2440,7 @@ function monthRows(kid, content, subject, today) {
 const sum = (l, k) => l.reduce((t, x) => t + x[k], 0);
 /** 今月のマップ：left あと何回・n 今月やった回数・total 今月の回数 */
 function monthMap(kid, content, today = dayKey()) {
+  content = live(kid, content, today);
   const subs = subjectsFor(gradeOf(kid, today)).map(s => ({ s, rows: monthRows(kid, content, s, today) })).filter(x => x.rows.length).map(x => ({ ...x, left: sum(x.rows, 'left'), n: sum(x.rows, 'n'), total: sum(x.rows, 'total') }));
   const ps = isNew(today) ? reviewParts(kid, content, today.slice(0, 7)) : [], r = ps.at(-1) || { total: 0, n: 0 }, rev = { total: r.total, n: r.n, left: r.total - r.n };
   return { month: Number(today.slice(5, 7)), subs, rev, rest: restRows(kid, content, today, subs), restRev: ps.slice(0, -1).reduce((t, x) => t + x.total - x.n, 0), left: sum(subs, 'left') + rev.left, n: sum(subs, 'n') + rev.n, total: sum(subs, 'total') + rev.total };
@@ -2448,6 +2461,7 @@ function pickRow(kid, sub, today) {
 }
 /** 「今の単元」。今月のマップで次にやるもの。なければ前からの決まりで選ぶ */
 function activeUnit(kid, content, subject, today) {
+  content = live(kid, content, today);
   return pickRow(kid, { rows: monthRows(kid, content, subject, today) }, today)?.unit || currentUnit(kid, content, subject, today);
 }
 
@@ -2463,7 +2477,7 @@ const choose = (kid, subs, today, seq) => subs.map((x, i) => { const at = seq.fi
  *   その日の直しは「直せた」だけ。覚えたかは、前と同じで次の日からの復習で見る（progress.js の record）。応用（level 3）は、ハイレベルの答えを見せないため入れない
  */
 function redoKeys(kid, content, today) {
-  const d = kid.days[today]; if (!isNew(today) || !d?.goal || d.les.slice(d.goal).filter(l => l.k !== 'bonus' && l.k !== 'high').length % (d.aim || 1)) return [];
+  content = live(kid, content, today); const d = kid.days[today]; if (!isNew(today) || !d?.goal || d.les.slice(d.goal).filter(l => l.k !== 'bonus' && l.k !== 'high').length % (d.aim || 1)) return [];
   return Object.entries(kid.q).filter(([k, r]) => { if (!r.bad || !(r.last === today || r.due <= today)) return false; const q = content.question(k); return q && q.type !== 'free' && (q.level || 1) < 3; }).map(([k]) => k);
 }
 /** 今月より後の、このシーズンの月 */
@@ -2471,7 +2485,7 @@ function monthsAfter(ym) { const out = [], end = ym < YEAR_FROM ? TRY_MONTHS.at(
 const nextMonth = ym => addDays(ym + '-28', 7).slice(0, 7);
 /** 今月の分の後に進む、次の月のレッスン。先へ進めるのは次の月まで（おうちの決まり 12/29。毎月、新しい単元が残るように）。3月と、お試しの最後の月は、次がないので復習とハイレベルだけ。節目とゴールドは、その月になってから数える（high.js の newSteps は今月までしか見ない） */
 function aheadLesson(kid, content, now, seq) {
-  const today = dayKey(now); for (const m of monthsAfter(today.slice(0, 7)).slice(0, 1)) { const [x] = choose(kid, subjectsFor(gradeOf(kid, today)).map(s => ({ s, rows: newRows(kid, content, s, m, today) })), today, seq); if (x) return lessonFor(kid, content, x.row.unit, x.row.kind, now); } return null;
+  const today = dayKey(now); content = live(kid, content, today); for (const m of monthsAfter(today.slice(0, 7)).slice(0, 1)) { const [x] = choose(kid, subjectsFor(gradeOf(kid, today)).map(s => ({ s, rows: newRows(kid, content, s, m, today) })), today, seq); if (x) return lessonFor(kid, content, x.row.unit, x.row.kind, now); } return null;
 }
 /** 次の月の分が、まだ残っているか（画面の文に使う） */
 const canAhead = (kid, content, now = new Date()) => !!aheadLesson(kid, content, now, []);
@@ -2479,7 +2493,7 @@ const canAhead = (kid, content, now = new Date()) => !!aheadLesson(kid, content,
 const aheadDays = (kid, content, today) => aheadTo(kid, content, today).n;
 /** 何日分か n と、どの日の分まで終わったか day（先へ進んでいなければ ''）。more・next は、あと何回で、次のどの日の分が終わるか（今日の分がまだの時と、もう進める分が足りない時は 0・''） */
 function aheadTo(kid, content, today) {
-  if (!isNew(today)) return { n: 0, day: '', more: 0, next: '' }; const ym = today.slice(0, 7), ms = [], g = gradeOf(kid, today); for (let m = seasonFrom(ym); m <= ym; m = nextMonth(m)) ms.push(m); ms.push(...monthsAfter(ym));
+  if (!isNew(today)) return { n: 0, day: '', more: 0, next: '' }; const ym = today.slice(0, 7), ms = [], g = gradeOf(kid, today); content = live(kid, content, today); for (let m = content.all && ym < YEAR_FROM ? nextMonth(NEW_FROM) /* 使わない単元がある時は、12月の残りを数えない */ : seasonFrom(ym); m <= ym; m = nextMonth(m)) ms.push(m); ms.push(...monthsAfter(ym));
   const parts = ms.map(m => { const rows = subjectsFor(g).flatMap(s => newRows(kid, content, s, m, today)); const q = m >= QUOTA_FROM ? gradeOf(kid, m + '-15') : 0 /* ノルマで数える月の学年 */, rev = q ? content.months[gradeOf(kid, m + '-15')]?.[m]?.rev || 0 : 0; return { m, q, can: (q && m <= ym ? rev - reviewPart(kid, content, m, today).n : 0) + rows.reduce((t, r) => t + Math.max(0, r.end - Math.max(r.start, r.done.n)), 0), n: rev + rows.reduce((t, r) => t + r.end - r.start, 0), done: (q && m <= ym ? reviewPart(kid, content, m, today).n : 0) + rows.reduce((t, r) => t + Math.min(r.end - r.start, Math.max(0, r.done.n - r.start)), 0) }; }), done = sum(parts, 'done'); let need = 0, out = 0, day = '', now = 0, more = 0, next = '';
   for (const { m, n, q } of parts) { const days = []; for (let d = m === NEW_FROM ? m + '-28' : m + '-01'; d.startsWith(m); d = addDays(d, 1)) if (m === NEW_FROM || !isRest(d)) days.push(d); if (n) days.forEach((d, i) => { const to = need + (q ? Math.min(n, planTo(q, m, i + 1)) : n * (i + 1) / days.length); if (d <= today) now = to; else if (to <= done + 1e-9) { out++; day = d; } else if (!next) { next = d; more = Math.ceil(to - done - 1e-9); } }); need += n; }
   if (now > done + 1e-9 || more > sum(parts, 'can')) { more = 0; next = ''; }
@@ -2489,7 +2503,7 @@ function aheadTo(kid, content, today) {
 const keepRev = (kid, map, today) => { const ym = today.slice(0, 7); return ym < QUOTA_FROM ? 0 : Math.min(map.rev.total, 4 * dayGoal(gradeOf(kid, today), ym + '-01')) / map.rev.total; };
 /** 次のレッスン。何もなければ null */
 function nextLesson(kid, content, now = new Date()) {
-  const today = dayKey(now), map = monthMap(kid, content, today), seq = recent(kid, today), last = seq.at(-1)?.s;
+  const today = dayKey(now); content = live(kid, content, today); const map = monthMap(kid, content, today), seq = recent(kid, today), last = seq.at(-1)?.s;
   const redo = redoKeys(kid, content, today).slice(0, 5); if (redo.length) return wrap(kid, content, today, { k: 'bonus', b: 'weak' }, [{ kind: 'weak', b: 'redo', keys: redo, count: redo.length }]);
   const can = choose(kid, map.subs, today, seq);
   if (map.rev.left) { const n = sum(map.subs, 'n'), all = sum(map.subs, 'total'); if (!can.length || map.rev.n / map.rev.total < n / Math.max(1, all) - keepRev(kid, map, today)) { const r = reviewLesson(kid, content, now); if (r) return r; } } // 単元と同じ速さで進める
@@ -2512,9 +2526,11 @@ function helped(kid, content, today, steps) {
   const keys = [...(easy ? [easy.key] : []), key, ...s.keys.filter(k => k !== key)], read = unit.lesson.length && !steps.some(x => x.kind === 'lesson') ? [{ kind: 'lesson', unitId: unit.unitId, count: 1 }] : [];
   return [...steps.slice(0, i), ...read, { ...s, keys, count: keys.length }, ...steps.slice(i + 1)];
 }
+/** これから出す問題を選ぶ時の content（過ぎた月の、もう使わない単元を外す） */
+const live = (kid, content, today) => usable(content, gradeOf(kid, today), today);
 const wrap = (kid, content, today, les, steps) => ({ date: today, i: 0, les: { ...les, goal: goalFor(gradeOf(kid, today), today, content, kid) }, steps: helped(kid, content, today, steps).filter(s => s.count > 0).map(s => ({ ...s, done: 0, asked: [], res: [] })) });
 function lessonFor(kid, content, unit, kind, now = new Date()) {
-  const today = dayKey(now), s = shape(unit, today), i = Math.min(unitDone(kid, unit, today)[kind], s[kind].length - 1), les = { k: kind, u: unit.unitId, s: unit.subject }, steps = [];
+  const today = dayKey(now); content = live(kid, content, today); const s = shape(unit, today), i = Math.min(unitDone(kid, unit, today)[kind], s[kind].length - 1), les = { k: kind, u: unit.unitId, s: unit.subject }, steps = [];
   if (kind === 'test') return wrap(kid, content, today, les, [{ kind: 'test', unitId: unit.unitId, count: unit.tests.length }]);
   const { n: fix, keys: due } = dueList(kid, content, today), many = due.length > 5 || fix > 1, read = kind === 'learn' && i === 0 && unit.lesson.length;
   const rev = due.slice(0, kind === 'drill' || (many && !read) ? 2 : 1); if (rev.length) steps.push({ kind: 'review', keys: rev, count: rev.length });
@@ -2529,13 +2545,15 @@ function lessonFor(kid, content, unit, kind, now = new Date()) {
 }
 /** 今月の単元まで（それより前の月をふくむ） */
 function learnt(kid, content, today) {
-  const g = gradeOf(kid, today), ids = new Set();
+  content = live(kid, content, today); const g = gradeOf(kid, today), ids = new Set();
   for (const s of subjectsFor(g)) { const now = monthRows(kid, content, s, today).map(r => r.unit), t = targetAbs(kid, s, today); now.forEach(u => ids.add(u.unitId)); for (const u of content.units) if (u.ready && u.subject === s && u.grade <= g && Math.min(...u.abs) <= t) ids.add(u.unitId); }
   return content.units.filter(u => ids.has(u.unitId)).map(u => content.unit(u.unitId));
 }
 /** 王との計算の勝負。時計の読み方は入れない */
 const raceStep = (kid, content, today = dayKey()) => calcStep(kid, content, today, 5, q => q.generator.name !== 'clock');
+/** その場で作る計算の式だけは、もう使わない単元の分も出す（式だけで文がなく、外すと、まだ習っていない計算ばかりになるため） */
 function calcStep(kid, content, today, n, ok = () => true) {
+  const all = content.all || content, ver = content.long ? 2 : 0; content = { ...all, all, units: all.units.filter(u => !ver || u.version >= ver) };
   const gens = learnt(kid, content, today).flatMap(u => u.practice.filter(q => q.generator && ok(q))); if (!gens.length) return null;
   const used = new Set(Object.keys(kid.q).filter(k => k.includes('#') && kid.q[k].last === today).map(k => content.question(k)?.prompt)), day = daysBetween('2026-01-01', today), made = kid.days[today]?.calc || 0, keys = [];
   for (let i = 0, seed = 1e6 + day * 500 + made * 3; keys.length < n && i < n * 20; i++, seed++) { const key = `${gens[(day + made + i) % gens.length].id}#${seed}`, p = content.question(key).prompt; if (kid.q[key] || used.has(p)) continue; used.add(p); keys.push(key); }
@@ -2565,8 +2583,8 @@ function badDue(kid, content, map, today) { const ids = new Set(map.subs.flatMap
 function waitDue(kid, content, map, today) { const ids = new Set([...map.subs.flatMap(s => s.rows), ...map.rest].filter(r => r.left > 0 && peekUnit(kid, r.unit).tests.length).map(r => r.unit.unitId)); return dueKeys(kid, today).filter(k => kid.q[k].box === 0 && ids.has(content.question(k)?.unitId)); }
 /** 月の分に入る「ふくしゅう」の1回：まちがい直しと苦手・前の単元・計算・漢字を順に。long はシーズンの分を全部終えた後で、2種類を続けて出す。long には、質の検査がすんだ単元（version 2 から）だけを使う（まちがい直しは別） */
 function reviewLesson(kid, content, now = new Date(), long = false) {
-  if (long) content = { ...content, units: content.units.filter(u => u.version > 1) };
-  const today = dayKey(now), n = kid.rv?.[today.slice(0, 7)] || 0, low = gradeOf(kid, today) <= 2, N = long ? 5 : reviewN(kid, today), pack = (b, s, step) => step && wrap(kid, content, today, { k: 'review', b, s }, [step]);
+  const today = dayKey(now); content = live(kid, content, today); if (long) content = { ...content, long, units: content.units.filter(u => u.version > 1) };
+  const n = kid.rv?.[today.slice(0, 7)] || 0, low = gradeOf(kid, today) <= 2, N = long ? 5 : reviewN(kid, today), pack = (b, s, step) => step && wrap(kid, content, today, { k: 'review', b, s }, [step]);
   const make = [() => pack('weak', undefined, weakStep(kid, content, today, N)), () => { const m = moreStep(kid, content, today, N); return m && pack('more', m.s, m.step); }, () => pack('calc', 'sansu', calcStep(kid, content, today, Math.max(N, low ? 6 : 7))), () => pack('kanji', 'kokugo', kanjiStep(kid, content, today, N))];
   if (long) {
     const got = [], used = new Set(), more = () => { const m = moreStep(kid, content, today, 5, true, used); return m && pack('more', m.s, m.step); }, due = dueList(kid, content, today); // まちがい直し → まだ解いていない問題 → たまった直し（3問から）か、もう1つ解いていない単元 → 解き終わったら、苦手・計算・漢字
@@ -2951,6 +2969,7 @@ const mjs_core_high_js = (() => {
 const { learnt, unitDone, wrap, monthPart } = mjs_core_path_js;
 const { shape, thinOf, isNew, isTry, NEW_TO } = mjs_core_year_js;
 const { gradeOf, addDays } = mjs_core_dates_js;
+const { usable } = mjs_core_content_js;
 const { reached, capFor, goldMonths } = mjs_core_gold_js;
 
 const HIGH_N = 5, HIGH_KINDS = ['number', 'choice', 'multi', 'order', 'match', 'kana', 'listen'];
@@ -2998,7 +3017,7 @@ const absAt = (g, day) => (g - 1) * 12 + (+day.slice(5, 7) + 8) % 12;
 /** ハイレベルを出せる単元 */
 function highUnits(kid, content, today) {
   const g = gradeOf(kid, today), at = absAt(g, today), units = learnt(kid, content, today).filter(u => u.grade === g && (!isTry(today) || checked(u))).filter(u => { if (isTry(today) && !u.thinTry) return true; const d = unitDone(kid, u, today), s = shape(u, today); return d.learn >= s.learn.length && d.drill >= s.drill.length; });
-  return [...units, ...content.highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)]; // ハイレベル専用の単元は、その月から
+  return [...units, ...usable(content, g, today).highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)]; // ハイレベル専用の単元は、その月から
 }
 /**
  * 親の画面に出す、まだクリアしていない回数 → { now 今出せる分（今日やって、できなかった分も入れる）, months:[{ ym, g, n }] その月に新しく出る分（今月は、これから単元を終えると出る分）, soon 今月までの合計 }
@@ -3008,7 +3027,7 @@ function highLeft(kid, content, today) {
   const used = new Set(), out = [], ok = h => !used.has(h.id) && !h.keys.some(k => kid.high?.[k] || kid.seen3?.[k]), take = l => { let n = 0; for (const u of l) for (const h of highSets(u)) if (ok(h)) { used.add(h.id); n++; } return n; };
   const now = take(highUnits(kid, content, today));
   for (let ym = today.slice(0, 7); ym <= NEW_TO; ym = addDays(ym + '-28', 7).slice(0, 7)) {
-    const day = ym === today.slice(0, 7) ? today : ym + '-15', g = gradeOf(kid, day), at = absAt(g, day), n = take([...learnt(kid, content, day).filter(u => u.grade === g && checked(u) && Math.max(...(thinOf(u, day)?.abs || [0])) <= at), ...content.highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)]);
+    const day = ym === today.slice(0, 7) ? today : ym + '-15', g = gradeOf(kid, day), at = absAt(g, day), n = take([...learnt(kid, content, day).filter(u => u.grade === g && checked(u) && Math.max(...(thinOf(u, day)?.abs || [0])) <= at), ...usable(content, g, day).highs.filter(u => u.grade === g && Math.min(...u.abs) <= at)]);
     out.push({ ym, g, n });
   }
   return { now, months: out, soon: now + (out[0]?.n || 0) };
@@ -3358,6 +3377,7 @@ const { heroFor, foeFor } = mjs_core_hero_js;
 const { rankNews, rankNewsHtml } = mjs_ui_rank_js;
 const { goldCheck, stepNews, highTag, highDone, lastAt } = mjs_ui_gold_js;
 const { isRest } = mjs_core_workday_js;
+const { pun } = mjs_core_generators_js;
 const { treasure, treasureActs } = mjs_ui_treasure_js;
 const { testDup, tooFast, clockBack, highPrice, goldInfo } = mjs_core_gold_js;
 const { highPlan, highClear } = mjs_core_high_js;
@@ -3429,7 +3449,7 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   const opening = () => { const team = isTest ? bossTeam(kid, sub) : lead; return `${battle(kid, { hero: team, foe, from: mist(), big: true })}<p class="foename">${isTest ? isTeam(team) ? L('ボスせん！ みんなが あつまった。チームわざが つかえるよ！', 'ボス戦！ 全員集合。チーム技が使えるぞ！') : L(`ボスせん！ ${castName('kokemaru')}も きてくれたよ。`, `ボス戦！ ${castName('kokemaru')}も来てくれた。`) : L(`${FOE_NAME[foe]}が あらわれた！`, `${FOE_NAME[foe]}が現れた！`)}</p>`; };
   function lessonIntro() {
     const c = lessonColor(les), [name, icon] = LESSON[les.k], part = s => ({ review: `${stepName(s)} ${s.count}${L('もん', '問')}`, lesson: L('せつめい', '説明'), unit: `${L('もんだい', '問題')} ${s.count}${L('もん', '問')}`, test: `${s.count}${L('もん', '問')}`, high: `${L('むずかしい もんだい', '難しい問題')} ${s.count}${L('もん', '問')}` }[s.kind] || `${stepName(s)} ${s.count}${L('もん', '問')}`);
-    stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L(`${plan.steps[0].count}もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。`, `${plan.steps[0].count}問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、全部の中で1回だけ。`) : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}`}</p>${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
+    stage.innerHTML = `<div class="center intro${les.k === 'high' ? ' hi' : ''}"><span class="badge" style="--c:${c.c};--s:${c.soft}">${icon}</span><p class="kicker">${les.s ? `${L(SUBJECTS[les.s].g, SUBJECTS[les.s].n)}　` : ''}${name}</p><h1>${lessonTitle(les)}</h1><ul class="parts">${plan.steps.map(s => `<li>${part(s)}</li>`).join('')}</ul>${les.k === 'high' ? highTag(kid) : ''}<p>${les.k === 'high' ? L(`${plan.steps[0].count}もん ぜんぶ じぶんの ちからで できたら クリア！ ヒントは ないよ。こたえなおしは 1かいだけ。`, `${plan.steps[0].count}問とも自分の力で正解したらクリア！ ヒントはなし。答え直しは、全部の中で1回だけ。`) : les.k === 'test' ? stepIntro(plan.steps[0]) : `${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L(pun(lessonMinutes(plan, app.content)), '分')}`}</p>${show ? opening() : mascot(les.k === 'test' ? 'think' : 'smile', kid.color)}<button class="btn main big" data-go>${L('はじめる', '始める')}</button></div>`;
     $(stage, '[data-go]').onclick = next; enter(); scrollTo(0, 0);
   }
   function endStep() {
@@ -3608,7 +3628,7 @@ const { foeFor, heroFor, heroInfo, teamFor } = mjs_core_hero_js;
 const { rankCard, rankIntro } = mjs_ui_rank_js;
 const { goldCard, goldCheck, highCard, boostEnd, lightIntro } = mjs_ui_gold_js;
 const { CAST, FOE_NAME } = mjs_core_story_js;
-const { SUBJECTS, subjectsFor } = mjs_core_content_js;
+const { SUBJECTS, subjectsFor, usable } = mjs_core_content_js;
 const { renderText, esc } = mjs_core_text_js;
 const { nextLesson, redoKeys, lessonMinutes, goalState, monthMap, monthPct, activeUnit, canAhead } = mjs_core_path_js;
 const { fixLeft } = mjs_core_high_js;
@@ -3618,6 +3638,7 @@ const { freePlan, halfway, goalDots, LESSON, lessonColor, lessonTitle, fixText, 
 const { PARENTS } = mjs_core_log_js;
 const { makeWriter } = mjs_ui_writer_js;
 const { isRest } = mjs_core_workday_js;
+const { pun } = mjs_core_generators_js;
 
 view('who', el => {
   el.innerHTML = `<div class="page center"><div class="logo">${mascot('smile', 'sky')}<h1>かしこ<span>イージー</span></h1></div><p class="lead">だれが つかう？</p><div class="whos">${store.state.kids.map(k => `<button class="who" data-act="pick" data-id="${esc(k.id)}" style="--c:${COLORS[k.color][0]};--s:${COLORS[k.color][1]}">${mascot('smile', k.color)}<b>${esc(k.name)}</b><small>小${gradeOf(k, today())}</small></button>`).join('')}</div><button class="btn ghost" data-act="parent">${ICON.people}おうちの人</button>${store.volatile || book.volatile ? '<p class="warn">この開き方では記録が残りません（ためし用）。</p>' : ''}</div>`;
@@ -3629,15 +3650,15 @@ view('home', el => {
   const kid = app.kid; goldCheck(kid); const half = halfway(), plan = half || nextLesson(kid, app.content), g = goalState(kid, today(), app.grade, app.content), off = isRest(today()) && !g.reached, map = monthMap(kid, app.content, today()), mfix = fixLeft(kid, app.content, map, today()), redo = redoKeys(kid, app.content, today()).length, far = aheadText(kid);
   const mon = (parseDay(today()).getDay() + 6) % 7, week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - mon));
   const seen = new Set(store.state.seen || []), back = book.log.events(kid.id).filter(e => e.type === 'mark' && !(e.at < kid.fresh) && !seen.has(e.id));
-  const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: app.content.units.filter(u => u.subject === s && u.ready), u: activeUnit(kid, app.content, s, today()) }));
+  const subs = subjectsFor(app.grade).map(s => ({ s, m: SUBJECTS[s], list: usable(app.content, app.grade, today()).units.filter(u => u.subject === s && u.ready), u: activeUnit(kid, app.content, s, today()) }));
   el.innerHTML = `<header class="hometop"><button class="kidbtn" data-act="who" aria-label="${L('ひとを かえる', '人をかえる')}">${mascot('smile', kid.color)}<span><b>${esc(kid.name)}</b><small>${L('かえる', '人をかえる')}</small></span></button><button class="round snd" data-act="audio" aria-label="${L('おと', '音の設定')}">${ICON.sound}</button></header>
   <div class="page homegrid"><section class="today${g.reached ? ' reached' : ''}"><div class="thead"><div><h1>${g.reached ? L('きょうの もくひょう たっせい！', '今日の目標、達成！') : off ? L('きょうは おやすみの ひ', '今日はお休みの日') : L('きょうの がくしゅう', '今日の学習')}</h1><p>${!plan ? L('もんだいを じゅんびちゅうだよ。', '問題を準備中です。') : g.reached ? redo ? L(`まちがいを ${redo}もん ぜんぶ なおすと、つぎの ひの ぶんへ すすめるよ。`, `まちがい${redo}問を全部直すと、次の日の分へ進めるよ。`) : L('おしまいで いいよ。つぎの ひの ぶんも できるよ。', '終わりにしてOK。次の日の分もできるよ。') : off ? L('やりたい ときだけで いいよ。やった ぶんは すすむよ。', 'やりたい時だけでいいよ。やった分は進むよ。') : L(`もくひょうまで あと ${g.left}かい`, `目標まであと${g.left}回`)}</p>${far ? `<p class="ahead">${ICON.flag}<b>${far}</b></p>` : ''}${plan && nextText(kid) ? `<p class="nextday">${nextText(kid)}</p>` : ''}</div>${fx() && plan ? '' : mascot(g.reached ? 'cheer' : 'smile', kid.color)}</div>
     ${fx() && plan ? `${battle(kid, { hero: heroFor(plan.les.s, plan.les.b), foe: foeFor(kid, plan.les) })}<p class="foename">${L(`あいては ${FOE_NAME[foeFor(kid, plan.les)]}`, `相手は ${FOE_NAME[foeFor(kid, plan.les)]}`)}</p>` : ''}
-    ${plan ? `${off ? '' : goalDots(g)}<div class="nextl" style="--c:${lessonColor(plan.les).c};--s:${lessonColor(plan.les).soft}"><span class="node">${LESSON[plan.les.k][1]}</span><span class="tl"><small>${plan.les.s ? `${L(SUBJECTS[plan.les.s].g, SUBJECTS[plan.les.s].n)}　` : ''}${LESSON[plan.les.k][0]}</small><b>${plan.steps[0]?.b === 'redo' ? bonusName('redo') : lessonTitle(plan.les)}</b><small class="mn">${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L('ぷん', '分')}</small></span></div>
+    ${plan ? `${off ? '' : goalDots(g)}<div class="nextl" style="--c:${lessonColor(plan.les).c};--s:${lessonColor(plan.les).soft}"><span class="node">${LESSON[plan.les.k][1]}</span><span class="tl"><small>${plan.les.s ? `${L(SUBJECTS[plan.les.s].g, SUBJECTS[plan.les.s].n)}　` : ''}${LESSON[plan.les.k][0]}</small><b>${plan.steps[0]?.b === 'redo' ? bonusName('redo') : lessonTitle(plan.les)}</b><small class="mn">${L('だいたい', '約')} ${lessonMinutes(plan, app.content)}${L(pun(lessonMinutes(plan, app.content)), '分')}</small></span></div>
     <button class="btn main big go" data-act="start">${half ? L('つづきから', '続きから') : moreText(kid, g) || L('はじめる', '始める')}</button>` : ''}${g.reached ? omakeCard(kid) : ''}
     ${map.subs.length ? `<button class="mapbtn" data-act="map">${ICON.map}<span><b>${map.month}${L('がつの マップ', '月のマップ')}</b><span class="mpct">${L('こんげつの ぶん', '今月の分')} <b>${monthPct(map)}<i>%</i></b> ${L('おわったよ', '終わった')}</span><small>${map.left ? L(`こんげつは あと ${map.left}かい`, `今月はあと${map.left}回`) : `${L('こんげつの ぶんは ぜんぶ おわったよ！', '今月の分は全部終わったよ！')}${mfix ? L(` まちがいなおしが あと ${mfix}もん`, ` まちがい直しがあと${mfix}問`) : restN(map) ? L(` まえの つきの のこりが ${restN(map)}かい`, ` 前の月の残りが${restN(map)}回`) : !canAhead(kid, app.content) ? L(' ふくしゅうと ハイレベルが できるよ', ' 復習とハイレベルができるよ') : L(' つぎの つきへ すすめるよ', ' 次の月の分へ進めるよ')}`}</small><span class="track"><i style="width:${map.total ? map.n / map.total * 100 : 100}%"></i></span></span></button>` : ''}
     <ul class="week" aria-label="${L('こんしゅう', '今週')}">${week.map((k, i) => `<li class="${kid.days[k]?.done ? 'st' : kid.days[k]?.n ? 'half' : ''}${i === mon ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${kid.days[k]?.done ? ICON.check : ''}</i></li>`).join('')}</ul></section>
-  <section class="side">${highCard(kid)}<button class="card heroes" data-act="heroes"><span class="pics">${teamFor(app.grade).slice(0, 3).map(id => facePic(id, heroInfo(kid, id).stage)).join('')}</span><span><b>${L('ヒーローを そだてる', 'ヒーローを育てる')}</b><small>${L(`${CAST[teamFor(app.grade)[0]].n} Lv ${heroInfo(kid, teamFor(app.grade)[0]).lv}`, `Lv ${Math.max(...teamFor(app.grade).map(id => heroInfo(kid, id).lv))}まで育ったよ`)}</small></span></button>${goldCard(kid)}${rankCard(kid)}${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L('つ', '件')}</small></span></button>` : ''}
+  <section class="side">${highCard(kid)}<button class="card heroes" data-act="heroes"><span class="pics">${teamFor(app.grade).slice(0, 3).map(id => facePic(id, heroInfo(kid, id).stage)).join('')}</span><span><b>${L('ヒーローを そだてる', 'ヒーローを育てる')}</b><small>${L(`${CAST[teamFor(app.grade)[0]].n} Lv ${heroInfo(kid, teamFor(app.grade)[0]).lv}`, `Lv ${Math.max(...teamFor(app.grade).map(id => heroInfo(kid, id).lv))}まで育ったよ`)}</small></span></button>${goldCard(kid)}${rankCard(kid)}${back.length ? `<button class="card letter" data-act="letters">${mascot('cheer', kid.color)}<span><b>${L('おうちの ひとから へんじが あるよ', 'おうちの人から返事があります')}</b><small>${back.length}${L(back.length < 10 ? 'つ' : 'こ', '件')}</small></span></button>` : ''}
     <h2>${L('じゆうに やる', '自由にやる')}</h2><div class="subs">${subs.map(({ s, m, list, u }) => { const p = list.length ? list.reduce((t, x) => t + unitProgress(kid, app.content.unit(x.unitId)), 0) / list.length : 0; return `<button class="sub" data-act="sub" data-s="${s}" ${list.length ? '' : 'disabled'} style="--c:${m.c};--s:${m.soft}"><span class="sic">${m.i}</span><span class="st"><b>${L(m.g, m.n)}</b><small>${u ? renderText(u.title) : L('じゅんびちゅう', '準備中')}</small><span class="track"><i style="width:${Math.round(p * 100)}%"></i></span></span></button>`; }).join('')}
     <button class="sub" data-act="kanji" style="--c:#c2410c;--s:#ffe9d9"><span class="sic">${low() ? 'あ' : '漢'}</span><span class="st"><b>${L('かきじゅん', '書き順')}</b><small>${L('かんじ・ひらがな・カタカナ', '好きな漢字を選んで練習')}</small></span></button></div>${fx() ? kingCard(kid) : ''}</section></div>`;
   el.querySelector('[data-omake]')?.addEventListener('click', () => omake(kid));
@@ -3650,7 +3671,7 @@ view('letters', el => {
   store.state.seen = [...new Set([...(store.state.seen || []), ...marks.map(m => m.id)])].slice(-400); save(); acts(el, { back: () => go('home') });
 });
 view('subject', (el, { s }) => {
-  const kid = app.kid, m = SUBJECTS[s], cur = activeUnit(kid, app.content, s, today()), list = app.content.units.filter(u => u.subject === s && u.ready);
+  const kid = app.kid, m = SUBJECTS[s], cur = activeUnit(kid, app.content, s, today()), list = usable(app.content, app.grade, today()).units.filter(u => u.subject === s && u.ready);
   el.innerHTML = `${top(L(m.g, m.n))}<div class="page narrow"><ul class="units" style="--c:${m.c};--s:${m.soft}">${list.map(u => { const x = app.content.unit(u.unitId), fin = isFinished(kid, x), p = unitProgress(kid, x); return `<li><button data-act="unit" data-u="${u.unitId}" class="${u.unitId === cur?.unitId ? 'cur' : ''}"><span class="ring" style="--p:${p * 100}">${fin ? ICON.crown : `${Math.round(p * 100)}%`}</span><span><b>${renderText(u.title)}</b><small>${u.unitId === cur?.unitId ? L('いま ここ', '今ここ') : ''}${u.grade !== app.grade ? `　小${u.grade}` : ''}</small></span></button></li>`; }).join('')}</ul></div>`;
   acts(el, { back: () => go('home'), unit: b => go('unit', { id: b.dataset.u }) }); el.querySelector('.cur')?.scrollIntoView({ block: 'center' });
 });
@@ -3758,7 +3779,7 @@ const mjs_ui_parent_js = (() => {
 // おうちの人の画面。見せるものは全部、記録帳（log）から作る。だから、どの端末・どちらの親でも同じものが出る。
 const { book, app, store, save, emit, addKid, connect, wipe, restart, backupText, restore, parentOnly, view, go, $, acts, modal, toast, loadKid, today, audioRows, audioActs } = mjs_ui_app_js;
 const { mascot, ICON, COLORS } = mjs_ui_art_js;
-const { SUBJECTS, subjectsFor } = mjs_core_content_js;
+const { SUBJECTS, subjectsFor, usable } = mjs_core_content_js;
 const { renderText, esc, plainText } = mjs_core_text_js;
 const { hashPin } = mjs_core_store_js;
 const { rate, weakUnits, dueKeys, isFinished, fixUnits, peekUnit, unitOf } = mjs_core_progress_js;
@@ -3832,6 +3853,8 @@ function paceNote(kid, T) {
   const size = t > 0 ? `始めより${t}段多い` : t < 0 ? `始めより${-t}段少ない` : '始めのまま';
   return `${now}<p class="small">問題の数の自動調整：<b>${size}</b>。${avg == null ? '' : `前の${TUNE_DAYS}日の平均は${hm(avg)}でした。`}${T < TUNE_FROM ? '1月4日から' : `あと${TUNE_DAYS - n}日学習すると`}、ノルマまでの時間が10〜15分になるように見直します。</p>`;
 }
+/** これから出す問題の一覧（もう使わない単元を外す）。記録の表示には app.content を使う */
+const live = kid => usable(app.content, gradeOf(kid, today()), today());
 const hm = s => s >= 3600 ? `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分` : s && s < 60 ? `${Math.round(s)}秒` : `${Math.round(s / 60)}分`;
 const pct = v => v.n ? `${Math.round(v.ok / v.n * 100)}%` : '—';
 const MD = d => { const x = parseDay(d); return `${x.getMonth() + 1}月${x.getDate()}日（${'日月火水木金土'[x.getDay()]}）`; }, clock = e => { const d = new Date(e.at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -3841,7 +3864,7 @@ const RES = { ok: ['○', '1回で正解'], hint: ['△', 'ヒントや答え直
 const KIND = { review: 'まちがい直し', unit: '単元の問題', test: 'まとめテスト', calc: '計算練習', kanji: '漢字練習', weak: '苦手の復習', high: 'ハイレベル' };
 const LES = { learn: 'まなぶ', drill: 'れんしゅう', challenge: 'ちょうせん', test: 'まとめテスト', bonus: 'ボーナス', high: 'ハイレベル', review: '復習' }, BONUS = { weak: '苦手の復習', calc: '計算', kanji: '漢字', more: '前の単元の問題' };
 /** 3回受けて合格できず、直しを待っている単元と問題 */
-const fixCard = kid => { const l = fixUnits(kid, app.content); return !l.length ? '' : `<div class="card fixc"><h2>直しを待っている単元（${l.length}）</h2><p class="small">まとめテストを3回受けて、8割に届かなかった単元です。下の問題を、別の日にヒントなしの1回で正解すると終わりになります。毎日のレッスンに少しずつ出ます。もう一度テストを受けて8割でも終わりです。</p>${l.map(({ unit, left }) => { const t = peekUnit(kid, unit).tests; return `<details><summary>${SUBJECTS[unit.subject].n}：${renderText(unit.title)}　<b>あと${left.length}問</b><small>（テスト${t.length}回・最高 ${Math.max(...t.map(x => x.score))}/${t.at(-1).total}）</small></summary><ul class="plain">${left.map(x => { const q = app.content.question(x.key); return `<li><div>${renderText(q?.prompt || x.key)}${x.n ? `<br><small>直しで${x.n}回まちがえた${x.n >= 2 ? '（説明とやさしい問題の後に出ます）' : ''}</small>` : ''}</div></li>`; }).join('')}</ul></details>`; }).join('')}</div>`; };
+const fixCard = kid => { const l = fixUnits(kid, live(kid)); return !l.length ? '' : `<div class="card fixc"><h2>直しを待っている単元（${l.length}）</h2><p class="small">まとめテストを3回受けて、8割に届かなかった単元です。下の問題を、別の日にヒントなしの1回で正解すると終わりになります。毎日のレッスンに少しずつ出ます。もう一度テストを受けて8割でも終わりです。</p>${l.map(({ unit, left }) => { const t = peekUnit(kid, unit).tests; return `<details><summary>${SUBJECTS[unit.subject].n}：${renderText(unit.title)}　<b>あと${left.length}問</b><small>（テスト${t.length}回・最高 ${Math.max(...t.map(x => x.score))}/${t.at(-1).total}）</small></summary><ul class="plain">${left.map(x => { const q = app.content.question(x.key); return `<li><div>${renderText(q?.prompt || x.key)}${x.n ? `<br><small>直しで${x.n}回まちがえた${x.n >= 2 ? '（説明とやさしい問題の後に出ます）' : ''}</small>` : ''}</div></li>`; }).join('')}</ul></details>`; }).join('')}</div>`; };
 /** 1回のレッスンの名前 */
 const lesName = l => `${LES[l.k]}：${l.u ? `${l.s ? SUBJECTS[l.s].n + '「' : '「'}${unitName(l.u)}」` : BONUS[l.b] || ''}`;
 /** その日にやった回数。目標のあとに続けた分も書く */
@@ -3908,7 +3931,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
   if (tab === 'none') pane.innerHTML = `<div class="card"><h2>まだ記録が届いていません</h2><p>「控え・同期」で子どもの端末とつなぐか、控えを読み込んでください。</p><p class="small">${syncLine()}</p></div>`;
   else if (tab === 'look') {
     const d = kid.days[T] || { sec: 0, n: 0, ok: 0 }, mon = addDays(T, -((parseDay(T).getDay() + 6) % 7)), week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), w = rate(kid, week), d14 = last(14), map = monthMap(kid, app.content, T), mfix = fixLeft(kid, app.content, map, T), gs = goalState(kid, T, g, app.content), max = Math.max(1200, ...d14.map(k => kid.days[k]?.sec || 0)), st = STAT[dayStatus(rep, T)];
-    pane.innerHTML = `${waitCount(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ゴールドの申し込みが ${waitCount(kid)}件あります</button>` : ''}${prizeWait(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ランクのお祝いの候補が ${prizeWait(kid)}件あります</button>` : ''}${poolNote(kid)}<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><p>レッスン <b>${times(d) || '0回'}</b>${fixUnits(kid, app.content).length ? `・テストの直しを待っている単元 ${fixUnits(kid, app.content).length}つ（「評価」）` : ''}${gs.reached ? '' : isRest(T) ? '・今日は休みの日（目標なし）' : `・目標まであと${gs.left}回`}</p><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
+    pane.innerHTML = `${waitCount(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ゴールドの申し込みが ${waitCount(kid)}件あります</button>` : ''}${prizeWait(kid) ? `<button class="btn main wide" data-act="tab" data-t="gold">ランクのお祝いの候補が ${prizeWait(kid)}件あります</button>` : ''}${poolNote(kid)}<div class="cols"><div class="card today2"><h2>今日　<span class="pill ${st[1]}">${st[0]}</span></h2><div class="nums"><div><b>${hm(d.sec)}</b><small>やった時間</small></div><div><b>${d.ok}<small> / ${d.n}問</small></b><small>1回で正解</small></div><div><b>${rep.streak}日</b><small>続いた日数</small></div></div><p>レッスン <b>${times(d) || '0回'}</b>${fixUnits(kid, live(kid)).length ? `・テストの直しを待っている単元 ${fixUnits(kid, live(kid)).length}つ（「評価」）` : ''}${gs.reached ? '' : isRest(T) ? '・今日は休みの日（目標なし）' : `・目標まであと${gs.left}回`}</p><h3>今日できるようになったこと</h3>${winList(rep.wins.filter(x => x.day === T))}${d.n ? `<button class="btn" data-act="day" data-d="${T}">今日の問題と答えを見る</button>` : ''}</div>
       <div class="card"><h2>今週（${MD(mon).replace(/（.*/, '')}から）</h2><div class="nums"><div><b>${hm(w.sec)}</b><small>やった時間</small></div><div><b>${w.active}日</b><small>学習した日</small></div><div><b>${pct(w)}</b><small>1回での正答率</small></div></div><p>レッスン <b>${w.les}回</b></p>${paceNote(kid, T)}<ul class="week">${week.map((k, i) => `<li class="${{ goal: 'st', done: 'st', part: 'half', free: 'half', none: '' }[dayStatus(rep, k)]}${k === T ? ' td' : ''}"><small>${'月火水木金土日'[i]}</small><i>${/goal|done/.test(dayStatus(rep, k)) ? ICON.check : ''}</i></li>`).join('')}</ul><h3>今週できるようになったこと</h3>${winList(rep.wins.filter(x => x.day >= mon))}</div>
       <div class="card"><h2>${map.month}月の進み具合</h2><p class="mpct">今月の分 <b>${monthPct(map)}<i>%</i></b> 終わり</p><p><b>${map.n}</b> / ${map.total}回　${map.left ? `あと${map.left}回` : isNew(T) ? '今月の分は全部終わりました（続きは次の月の分か、ハイレベル。進めるのは次の月までで、その後は復習とハイレベルです。先に進んだ分のゴールドは、その月になってから出ます）' : '今月の分は全部終わりました（続きはボーナス）'}${aheadDays(kid, app.content, T) ? `<br><b>${aheadDays(kid, app.content, T)}日分、先へ進んでいます</b>` : ''}${mfix ? `<br>まちがい直しが${mfix}問残っています（直すと4つ目の節目）` : ''}${map.rest?.length || map.restRev ? `<br><small>前の月の残り ${map.rest.reduce((t, r) => t + r.left, map.restRev || 0)}回（今月の分の後に出ます）</small>` : ''}</p>${map.subs.map(x => `<div class="prow"><span>${SUBJECTS[x.s].n}</span><span class="track"><i style="width:${x.total ? x.n / x.total * 100 : 100}%;background:${SUBJECTS[x.s].c}"></i></span><b>${x.n}</b><small>/ ${x.total}回</small></div>`).join('')}${map.rev?.total ? `<div class="prow"><span>復習</span><span class="track"><i style="width:${map.rev.n / map.rev.total * 100}%;background:#c2410c"></i></span><b>${map.rev.n}</b><small>/ ${map.rev.total}回</small></div>` : ''}<p class="small">${map.rev?.total ? '平日に1日10〜15分で終わる回数です。土日と祝日は数えません（やった分は進みます）。' : '回数は、今月の単元の問題の数から決まります。'}1回は3〜5分の見こみです（計算の値で、子どもで測ったものではありません）。</p></div>
       ${highCardP(kid, T)}<div class="card"><h2>毎日の学習時間（14日）</h2><div class="days">${d14.map(k => `<div title="${k} ${hm(kid.days[k]?.sec || 0)}"><span><i style="height:${(kid.days[k]?.sec || 0) / max * 100}%" class="${kid.days[k]?.done ? 'full' : ''}"></i></span><small>${parseDay(k).getDate()}</small></div>`).join('')}</div><p class="small">濃い色は、今日の目標まで（前の形の日は、最後まで）やった日。</p></div></div>`;
@@ -3920,9 +3943,9 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     const ds = [...rep.days.keys()].filter(k => dayStatus(rep, k) !== 'none').sort().reverse().slice(0, 120);
     pane.innerHTML = ds.length ? `<ul class="units dayl">${ds.map(k => { const d = kid.days[k] || { sec: 0, n: 0, ok: 0 }, x = STAT[dayStatus(rep, k)]; return `<li><button data-act="day" data-d="${k}"><span><b>${MD(k)}</b><small>${d.les ? `${times(d)}・` : ''}${hm(d.sec)}・${d.n}問・1回で正解 ${pct(d)}</small></span><span class="pill ${x[1]}">${x[0]}</span></button></li>`; }).join('')}</ul>` : '<p class="card">まだ記録がありません。</p>';
   } else if (tab === 'rate') {
-    const m = rate(kid, last(30)), weak = weakUnits(kid, app.content).slice(0, 6), us = Object.entries(kid.units).filter(([, u]) => u.n).sort((a, b) => (b[1].last || '') < (a[1].last || '') ? -1 : 1);
-    pane.innerHTML = `<div class="cols">${rankPane(kid, rep, g, T, weakUnits(kid, app.content))}<div class="card"><h2>教科ごと（30日。1回での正答率）</h2>${subjectsFor(g).map(x => { const v = m.sub[x] || { n: 0, ok: 0 }; return `<div class="prow"><span>${SUBJECTS[x].n}</span><span class="track"><i style="width:${v.n ? v.ok / v.n * 100 : 0}%;background:${SUBJECTS[x].c}"></i></span><b>${pct(v)}</b><small>${v.n}問</small></div>`; }).join('')}</div>
-      <div class="card"><h2>苦手な単元</h2>${weak.length ? `<ul class="plain">${weak.map(x => `<li><span>${SUBJECTS[x.unit.subject].n}：${renderText(x.unit.title)}</span><b>${Math.round(x.rate * 100)}%</b></li>`).join('')}</ul>` : '<p class="small">まだありません（5問以上やって、正答率75%より低い単元が出ます）。</p>'}<p class="small">まちがい直しを待っている問題：今日 ${dueKeys(kid, T).filter(k => app.content.question(k)).length}問、全部で ${Object.entries(kid.q).filter(([k, r]) => r.due && app.content.question(k)).length}問。翌日に自動で出ます。</p></div>
+    const m = rate(kid, last(30)), weak = weakUnits(kid, live(kid)).slice(0, 6), us = Object.entries(kid.units).filter(([, u]) => u.n).sort((a, b) => (b[1].last || '') < (a[1].last || '') ? -1 : 1);
+    pane.innerHTML = `<div class="cols">${rankPane(kid, rep, g, T, weakUnits(kid, live(kid)))}<div class="card"><h2>教科ごと（30日。1回での正答率）</h2>${subjectsFor(g).map(x => { const v = m.sub[x] || { n: 0, ok: 0 }; return `<div class="prow"><span>${SUBJECTS[x].n}</span><span class="track"><i style="width:${v.n ? v.ok / v.n * 100 : 0}%;background:${SUBJECTS[x].c}"></i></span><b>${pct(v)}</b><small>${v.n}問</small></div>`; }).join('')}</div>
+      <div class="card"><h2>苦手な単元</h2>${weak.length ? `<ul class="plain">${weak.map(x => `<li><span>${SUBJECTS[x.unit.subject].n}：${renderText(x.unit.title)}</span><b>${Math.round(x.rate * 100)}%</b></li>`).join('')}</ul>` : '<p class="small">まだありません（5問以上やって、正答率75%より低い単元が出ます）。</p>'}<p class="small">まちがい直しを待っている問題：今日 ${dueKeys(kid, T).filter(k => live(kid).question(k)).length}問、全部で ${Object.entries(kid.q).filter(([k, r]) => r.due && app.content.question(k)).length}問。翌日に自動で出ます。</p></div>
       ${fixCard(kid)}<div class="card"><h2>今の単元</h2><ul class="plain">${subjectsFor(g).map(x => { const u = activeUnit(kid, app.content, x, T); return `<li><span>${SUBJECTS[x].n}：${u ? renderText(u.title) : '準備中'}</span></li>`; }).join('')}</ul></div>
       <div class="card"><h2>単元ごと（やった順）</h2>${us.length ? `<ul class="plain">${us.map(([key, u]) => { const [uid, ver] = unitOf(key), c = app.content.unit(uid), old = c && ver < (c.version || 1), t = u.tests.reduce((a, t) => t.total && t.score / t.total > (a ? a.score / a.total : -1) ? t : a, null); return `<li><div>${c ? SUBJECTS[c.subject].n + '：' : ''}${unitName(uid)}${old ? '<small>（前の問題）</small>' : ''}<br><small>${u.n}問・今の難しさ ${['', '基本', '標準', '応用'][u.level]}${t ? `・テスト最高 ${t.score}/${t.total}` : ''}${c && !old && isFinished(kid, c) ? '・終わった' : ''}</small></div><b>${pct(u)}</b></li>`; }).join('')}</ul>` : '<p class="small">まだありません。</p>'}</div></div>`;
   } else if (tab === 'gold') pane.innerHTML = goldPane(kid);
@@ -3930,7 +3953,7 @@ view('parent', async (el, { tab = 'look', id, day, only = false } = {}) => {
     const seen = rep.free.filter(e => rep.marks.has(e.id)).slice(0, 40);
     pane.innerHTML = `<h2>まだ評価していない記述（${rep.waiting.length}）</h2><div class="items">${rep.waiting.map(e => `<p class="small">${MD(dayOf(e))}</p>${item(e, rep, true)}`).join('') || '<p class="card">ありません。</p>'}</div><h2>評価した記述</h2><p class="small">もう1人の評価を見たり、自分の評価を足したりできます。</p><div class="items">${seen.map(e => `<p class="small">${MD(dayOf(e))}</p>${item(e, rep)}`).join('') || '<p class="card">まだありません。</p>'}</div>`;
   } else if (tab === 'set') {
-    const c = kid.settings; pane.innerHTML = `<div class="cols"><div class="card"><h2>学校の進み具合（今ここ）</h2><p class="small">ふだんは月に合わせて自動で選びます。学校とずれている時だけ、今習っている単元を選んでください。その後のずれも自動で続きます。</p>${subjectsFor(g).map(x => `<label class="row">${SUBJECTS[x].n}<select data-now="${x}"><option value="">自動（月に合わせる）</option>${app.content.units.filter(u => u.subject === x).map(u => `<option value="${u.unitId}" ${c.now[x]?.unitId === u.unitId ? 'selected' : ''}>${u.grade !== g ? `小${u.grade} ` : ''}${esc(plainText(u.title))}${u.ready ? '' : '（準備中）'}</option>`).join('')}</select></label>`).join('')}</div>
+    const c = kid.settings; pane.innerHTML = `<div class="cols"><div class="card"><h2>学校の進み具合（今ここ）</h2><p class="small">ふだんは月に合わせて自動で選びます。学校とずれている時だけ、今習っている単元を選んでください。その後のずれも自動で続きます。</p>${subjectsFor(g).map(x => `<label class="row">${SUBJECTS[x].n}<select data-now="${x}"><option value="">自動（月に合わせる）</option>${live(kid).units.filter(u => u.subject === x).map(u => `<option value="${u.unitId}" ${c.now[x]?.unitId === u.unitId ? 'selected' : ''}>${u.grade !== g ? `小${u.grade} ` : ''}${esc(plainText(u.title))}${u.ready ? '' : '（準備中）'}</option>`).join('')}</select></label>`).join('')}</div>
       <div class="card"><h2>先取り</h2>${subjectsFor(g).map(x => `<div class="row"><span>${SUBJECTS[x].n}</span><div class="seg sm">${[[0, '学校と同じ'], [1, '1か月'], [4, '1学期']].map(([n, t]) => `<button data-act="ahead" data-s="${x}" data-n="${n}" aria-pressed="${(c.ahead[x] || 0) === n}">${t}</button>`).join('')}</div></div>`).join('')}</div>
       <div class="card"><h2>ヒーローのたたかい</h2><p class="small">正解した時の1秒以内の演出、おまけシーン、ホウルガ王の挑戦をまとめて出すか選べます。</p><div class="seg sm">${[[true, '出す'], [false, '出さない']].map(([v, t]) => `<button data-act="bat" data-v="${v}" aria-pressed="${(c.battle !== false) === v}">${t}</button>`).join('')}</div></div><div class="card"><h2>音（この端末だけ）</h2>${audioRows(kid, (a, b) => b)}<p class="small">子どもの端末の音は、その端末で変えます（子どものホームの上の、音のボタンでも変えられます）。</p></div>
       <div class="card"><h2>名前と学年</h2>${kidForm({ name: kid.name, grade: g, color: kid.color }, 0)}<div class="btns"><button class="btn main" data-act="ren">変える</button><button class="btn danger" data-act="del">この子を外す</button></div></div></div><p class="small">ここで変えたことは、音のほかは、つないである全部の端末に届きます。</p>`;
