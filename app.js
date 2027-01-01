@@ -402,14 +402,26 @@ const SPARE_SHORT = 0;
 const REAL_FROM = '2026-12-29', REAL_TO = '2027-03-31', REAL_GOAL = { 1: 3, 5: 4 };
 /** その日数でわった1日の分数：多い月は MONTH_MAX までへらし、少ない月は「ふくしゅう」を足して MONTH_MIN に届かせる */
 const MONTH_MAX = 13, MONTH_MIN = 12;
+/**
+ * 1か月の量（レッスンの回数。2027年1月から。おうちの決まり 1/2）：どの月も同じ量にして、その月の学習する日で割った数を、1日のノルマにする。お休みの多い月は1日15分くらい、少ない月は10分くらい。
+ *   学習する日にノルマどおりやれば、普通のレッスンは、その月の最後の平日に全部終わる。毎日「残りの回数 ÷ 残りの平日」で出し直すので、休んだ日やテストの受け直しの分は、残りの日に少しずつ足される（path.js の goalFor）。単元の回数で足りない分は「ふくしゅう」の回で埋める。「何日分多いか」も、このノルマで数える
+ */
+const QUOTA_FROM = '2027-01', MONTH_N = { 1: 66, 2: 66, 3: 88, 4: 88, 5: 88, 6: 88 };
+/** 1問の秒の、見こみ（SEC）に対する本当の速さ。12/25〜12/28 の記録（小1 1問30秒、小5 1問16秒）より少し長め。分の表示と、月の時間の計算に使う */
+const PACE = grade => grade <= 2 ? .72 : .4;
+/** ふくしゅう1回の問題の数。単元の回だけだと1日8〜9分なので、多めにして10分に届かせる */
+const REVIEW_N = (grade, ym) => ym < QUOTA_FROM ? 5 : grade > 2 ? 12 : 8;
+/** 単元の1回の終わりに足す、計算か漢字の問題の数。3年から上は1問が速く、1日4回でも8分ほどなので、これで10分に届かせる（説明を読む回とテストには足さない） */
+const SIDE_MORE = (grade, ym) => ym >= QUOTA_FROM && grade > 2 ? 4 : 0;
 /** ふくしゅう1回の秒 */
 const REVIEW_SEC = 200;
 /** 1日の目標：決まった回数より1回少なくても、この秒をこえていたら達成（OLD は2026年12月24日までと、前の版の記録） */
 const GOAL_SEC_OLD = 600, GOAL_SEC_NEW = 780;
 /** 2026年12月27日からは11分。13分だと、12分で2回終わった日に3回目へ進み、15分を大きくこえるため（過ぎた日の達成は変えない） */
-const goalSec = day => day >= '2026-12-27' ? 660 : GOAL_SEC_NEW;
+/** 2027年1月3日からは15分。ノルマの回数で、ちょうど1か月で終わる量にしたので、11分だと、1問がゆっくりな子が毎日1回ずつ足りなくなる */
+const goalSec = day => day >= '2027-01-03' ? 900 : day >= '2026-12-27' ? 660 : GOAL_SEC_NEW;
 
-return { SEC, READ, SIDE, AGAIN, DAY_MIN, SPARE, SPARE_SHORT, REAL_FROM, MONTH_MAX, REVIEW_SEC, GOAL_SEC_OLD, goalSec, TEST_AGAIN, MONTH_MIN, REAL_TO, REAL_GOAL };
+return { SEC, READ, SIDE, AGAIN, DAY_MIN, SPARE, SPARE_SHORT, REAL_FROM, MONTH_MAX, QUOTA_FROM, PACE, REVIEW_N, SIDE_MORE, REVIEW_SEC, GOAL_SEC_OLD, goalSec, TEST_AGAIN, MONTH_MIN, MONTH_N, REAL_TO, REAL_GOAL };
 })();
 const mjs_core_workday_js = (() => {
 // 学習する日の数え方：平日だけ。土日・祝日・年末年始は休みで、目標にも連続の日数にも数えない（やった分は進む）。
@@ -433,8 +445,8 @@ const mjs_core_year_js = (() => {
 //   秒の見こみは time.js、平日の数は workday.js。上限をこえる月は、多い単元から順に「まなぶ・れんしゅう」の回数をへらす。単元そのものは1つも外さない。残した回数の中で、単元の始めから終わりまでの問題をまんべんなく出す
 //   少ない月は「ふくしゅう」（まちがい直し・計算・漢字・前の単元でまだ解いていない問題）の回を足す。へらした問題も、ここと「自由にやる」で出る
 const { isKanjiUnit } = mjs_core_plan_js;
-const { SEC, READ, SIDE, AGAIN, TEST_AGAIN, SPARE, SPARE_SHORT, MONTH_MAX, MONTH_MIN, REVIEW_SEC } = mjs_core_time_js;
-const { workdays } = mjs_core_workday_js;
+const { SEC, READ, SIDE, AGAIN, TEST_AGAIN, SPARE, SPARE_SHORT, MONTH_MAX, MONTH_MIN, REVIEW_SEC, QUOTA_FROM, MONTH_N, PACE, REVIEW_N, SIDE_MORE } = mjs_core_time_js;
+const { workdays, isRest } = mjs_core_workday_js;
 
 /** 新しい形（1か月の量・ゴールドの節目・ブースト・ハイレベル）の始まりの日と月、終わりの月。YEAR_FROM は本番の始まり */
 const NEW_DAY = '2026-12-25', NEW_FROM = '2026-12', YEAR_FROM = '2027-04', NEW_TO = '2028-03';
@@ -451,6 +463,16 @@ const monthDays = ym => ym === NEW_FROM ? 4 : workdays(ym);
 const ymYear = a => { const m = a % 12 + 4; return m > 12 ? `${+YEAR_FROM.slice(0, 4) + 1}-${String(m - 12).padStart(2, '0')}` : `${YEAR_FROM.slice(0, 4)}-${String(m).padStart(2, '0')}`; };
 /** その月の分を終える日数と、分の上限（秒） */
 const planDays = ym => monthDays(ym) - (ym === NEW_FROM ? SPARE_SHORT : SPARE);
+/** 2027年1月からの、その月の分の回数。前の月は 0 */
+const quota = (grade, ym) => ym >= QUOTA_FROM ? MONTH_N[grade] : 0;
+/** その月の、学習する日の k 日目までに終わる回数 */
+const planTo = (grade, ym, k) => Math.min(quota(grade, ym), Math.floor(quota(grade, ym) * k / monthDays(ym) + 1e-9));
+/** その日のノルマの回数。割り切れない分は、1回多い日をまんべんなく入れる。お休みの日は、ふつうの日の少ない方 */
+function dayGoal(grade, day) {
+  const ym = day.slice(0, 7), few = Math.floor(quota(grade, ym) / monthDays(ym)); if (isRest(day)) return few;
+  let k = 0; for (let d = 1; d <= +day.slice(8); d++) if (!isRest(`${ym}-${String(d).padStart(2, '0')}`)) k++;
+  return planTo(grade, ym, k) - planTo(grade, ym, k - 1);
+}
 const monthMax = ym => MONTH_MAX * 60 * planDays(ym);
 
 /** 説明を読む時間の見こみ（秒） */
@@ -478,9 +500,10 @@ const summer = abs => { const l = [...new Set(abs)].sort((a, b) => a - b), jul =
 /** count 回分の中で、始めから終わりまでまんべんなくえらぶ */
 function spread(list, count, set) { const x = list.flatMap(q => Array(times(q)).fill(q.id)); for (let j = 0; j < count; j++) set.add(x[Math.floor(j * x.length / count)]); }
 /** 種類ごとの1回の秒の見こみ。まちがいの直しの分もふくむ */
-function slots(u, s) {
+function slots(u, s, pace = 1, more = 0) { // more は、終わりに足す計算か漢字の数（SIDE_MORE）
+  const plus = more * SEC.calc;
   const side = k => Object.entries(SIDE[k]).reduce((t, [x, n]) => t + (x === 'calc' && isKanjiUnit(u) ? 0 : n * SEC[x]), 0);
-  return [...s.learn.map((n, i) => n * SEC.unit + side('learn') + (i ? 0 : lessonSec(u))), ...s.drill.map(n => n * SEC.unit + side('drill')), ...s.test.map(n => n * SEC.test * TEST_AGAIN)].map(x => x * AGAIN);
+  return [...s.learn.map((n, i) => (n * SEC.unit + side('learn') + (i || !u.lesson.length ? plus : 0)) * pace + (i ? 0 : lessonSec(u))), ...s.drill.map(n => (n * SEC.unit + side('drill') + plus) * pace), ...s.test.map(n => n * SEC.test * TEST_AGAIN * pace)].map(x => x * AGAIN);
 }
 /**
  * 1学年分の単元に、へらした形（unit.thin。お試しは unit.thinTry。{ shape, abs, pick }）を付ける。
@@ -511,13 +534,13 @@ function ease(rows, list, over) {
  *   ③学校の月の順に、日数に合わせて3か月へならす。多い月の分は、次の月へ送る（学校より先の月へは進めない）
  */
 function level(rows, dec, ymAt) {
-  const rest = [dec + 1, dec + 2, dec + 3], room = add(rest.map(a => monthMax(ymAt(a)))), secs = r => add(slots(r.u, r.s).slice(r.done)), all = () => add(rows.map(secs));
+  const rest = [dec + 1, dec + 2, dec + 3], room = add(rest.map(a => monthMax(ymAt(a)))), g = rows[0].u.grade, much = add(rest.map(a => quota(g, ymAt(a)))), secs = r => add(slots(r.u, r.s).slice(r.done)), all = () => add(rows.map(r => r.s.total - r.done)) <= much ? 0 : add(rows.map(secs)); // ノルマの回数に入るなら、へらさない
   for (const r of rows) { r.done = r.abs.includes(dec) ? share(r.s, r.abs, dec)[1] : 0; r.home = r.abs.filter(a => a > dec); if (!r.home.length) r.home = [dec + 1]; }
   const was = rows.map(r => r.s); for (const r of rows) { const f = full(r.u); r.s = total({ learn: [...f.learn], drill: [...f.drill], challenge: [], test: f.test }); }
   if (all() > room) { rows.forEach((r, i) => { r.s = was[i]; }); while (all() > room) { const r = rows.filter(r => r.s.total > r.done && (r.s.learn.length > r.min[0] || r.s.drill.length > r.min[1])).sort((a, b) => a.kan - b.kan || b.s.total - a.s.total)[0]; if (!r) break; const { s, min } = r; (s.drill.length > min[1] && (s.drill.length >= s.learn.length || s.learn.length <= min[0]) ? s.drill : s.learn).pop(); total(s); } }
   for (const r of rows) { r.at = r.done; r.cuts = r.done ? { [dec]: [0, r.done] } : {}; }
   for (const a of rest) {
-    const days = x => planDays(ymAt(x)), left = add(rows.map(r => add(slots(r.u, r.s).slice(r.at)))), cap = a === dec + 3 ? Infinity : left * days(a) / add(rest.filter(x => x >= a).map(days));
+    const days = () => 1 /* どの月も同じ量に */, left = add(rows.map(r => add(slots(r.u, r.s).slice(r.at)))), cap = a === dec + 3 ? Infinity : left * days(a) / add(rest.filter(x => x >= a).map(days));
     const now = rows.filter(r => r.s.total > r.at && r.home[0] <= a).map(r => { const k = r.home.filter(x => x >= a).length; return { r, n: a === dec + 3 || k < 2 ? r.s.total - r.at : Math.round((r.s.total - r.at) / k) }; }), sec = () => add(now.map(({ r, n }) => add(slots(r.u, r.s).slice(r.at, r.at + n))));
     while (sec() > cap + 150) { const x = now.filter(x => x.n).sort((x, y) => x.r.kan - y.r.kan || y.r.home.at(-1) - x.r.home.at(-1) || x.r.done - y.r.done || y.n - x.n)[0]; x.n--; }
     for (const { r, n } of now) if (n) { r.cuts[a] = [r.at, r.at + n]; r.at += n; }
@@ -527,23 +550,29 @@ function level(rows, dec, ymAt) {
 function thin(units, name, absFor, ymAt, list) {
   const rows = units.map(u => { const s = full(u); return { u, kan: isKanjiUnit(u), abs: absFor(u), s: total({ learn: [...s.learn], drill: [...s.drill], challenge: [], test: s.test }), min: isKanjiUnit(u) ? [Math.ceil(s.learn.length / 2), Math.ceil(s.drill.length / 2)] : [Math.min(2, s.learn.length), Math.min(1, s.drill.length)] }; });
   const size = a => rows.reduce((t, r) => { if (!r.abs.includes(a)) return t; const [x, y] = share(r.s, r.abs, a, r.cuts); return { n: t.n + y - x, sec: t.sec + add(slots(r.u, r.s).slice(x, y)) }; }, { n: 0, sec: 0 });
-  const months = [...new Set(rows.flatMap(r => r.abs))].sort((a, b) => a - b), over = a => size(a).sec - monthMax(ymAt(a));
+  let decSize = null;
+  const months = [...new Set(rows.flatMap(r => r.abs))].sort((a, b) => a - b), over = a => name === 'thin' && ymAt(a) >= QUOTA_FROM ? size(a).n - quota(units[0].grade, ymAt(a)) : size(a).sec - monthMax(ymAt(a));
   for (const stuck = new Set();;) {
     const big = months.filter(a => !stuck.has(a)).map(a => [a, over(a)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]; if (!big) break;
     const can = rows.filter(r => r.abs.includes(big[0]) && (r.s.learn.length > r.min[0] || r.s.drill.length > r.min[1])).sort((a, b) => a.kan - b.kan || b.s.total - a.s.total || a.abs.length - b.abs.length)[0]; if (!can) { stuck.add(big[0]); continue; }
     const { s, min } = can, d = s.drill.length > min[1] && (s.drill.length >= s.learn.length || s.learn.length <= min[0]); (d ? s.drill : s.learn).pop(); total(s);
   }
-  if (name === 'thinTry') { const l = list.map(i => (units[0].grade - 1) * 12 + i); ease(rows, l, over); level(rows, l[0], ymAt); }
+  if (name === 'thinTry') { const l = list.map(i => (units[0].grade - 1) * 12 + i); ease(rows, l, over); decSize = size(l[0]); level(rows, l[0], ymAt); } // 12月の量は、後の月の直しで変えない
   for (const { u, abs, s, cuts } of rows.filter(r => r.abs.length)) { const pick = new Set(); spread(u.practice.filter(q => (q.level || 1) === 1), add(s.learn), pick); spread(u.practice.filter(q => q.level === 2), add(s.drill), pick); u[name] = { shape: s, abs, pick, cuts }; }
   const first = (units[0].grade - 1) * 12;
   return Object.fromEntries(list.map(i => first + i).map(a => {
-    const ym = ymAt(a), days = monthDays(ym), { n, sec } = size(a), lack = Math.max(0, Math.round((MONTH_MIN * 60 * planDays(ym) - sec) / REVIEW_SEC)), rev = units[0].grade === 1 ? Math.min(lack, n) : lack; // 1年生は、前に習った問題がまだ少ないので、単元の回数までにする
+    const ym = ymAt(a), days = monthDays(ym), { n, sec } = ym === NEW_FROM && decSize || size(a), grade = units[0].grade, much = quota(grade, ym);
+    if (much) { // ノルマどおりに、1か月で終わる量。時間は本当の速さで見る
+      const rev = Math.max(0, much - n), real = rows.reduce((t, r) => r.abs.includes(a) ? t + add(slots(r.u, r.s, PACE(grade), SIDE_MORE(grade, ym)).slice(...share(r.s, r.abs, a, r.cuts))) : t, 0);
+      return [ym, { days, n, rev, sec: real + rev * REVIEW_N(grade, ym) * SEC.review * PACE(grade) * AGAIN, goal: Math.floor(much / days) }];
+    }
+    const lack = Math.max(0, Math.round((MONTH_MIN * 60 * planDays(ym) - sec) / REVIEW_SEC)), rev = units[0].grade === 1 ? Math.min(lack, n) : lack; // 1年生は、前に習った問題がまだ少ないので、単元の回数までにする
     const all = n + rev, total = sec + rev * REVIEW_SEC, goal = Math.max(1, Math.ceil(all / (planDays(ym) - (ym === NEW_FROM ? 0 : 2))), Math.min(3, Math.ceil(600 * all / Math.max(1, total)))); // 後ろは、1日10分より短くならない回数
     return [ym, { days, n, rev, sec: total, goal }];
   }));
 }
 
-return { NEW_DAY, isNew, isTry, seasonFrom, TRY_MONTHS, monthDays, planDays, monthMax, lessonSec, thinOf, shape, share, thinYear, NEW_FROM, NEW_TO, YEAR_FROM };
+return { NEW_DAY, isNew, isTry, seasonFrom, TRY_MONTHS, monthDays, planDays, quota, planTo, dayGoal, monthMax, lessonSec, thinOf, shape, share, thinYear, NEW_FROM, NEW_TO, YEAR_FROM };
 })();
 const mjs_core_content_js = (() => {
 // 単元表と単元の中身をまとめて引けるようにする。
@@ -2268,19 +2297,25 @@ return { tinyText, tall, makeInput };
 const mjs_core_path_js = (() => {
 // 短いレッスンの道すじ：単元を「まなぶ・れんしゅう・ちょうせん・まとめテスト」に分け、今月の分、次の1回、1日の目標を決める。
 //   進みは全部、記録（log.js）を当てはめた kid から計算する。端末ごとの控えは使わないので、どの端末でも同じになる
-const { SEC, REAL_FROM, REAL_TO, REAL_GOAL } = mjs_core_time_js;
+const { SEC, REAL_FROM, REAL_TO, REAL_GOAL, QUOTA_FROM, PACE, REVIEW_N, SIDE_MORE } = mjs_core_time_js;
 const { dayKey, addDays, gradeOf, daysBetween, monthPos, schoolYear } = mjs_core_dates_js;
 const { dueKeys, peekUnit, allVers, testDay, testGate, fixing, fixDue } = mjs_core_progress_js;
 const { subjectsFor } = mjs_core_content_js;
 const { currentUnit, targetAbs, isKanjiUnit, WEIGHT } = mjs_core_plan_js;
-const { shape: yearShape, lessonSec, share, isNew, isTry, seasonFrom, TRY_MONTHS, NEW_FROM, YEAR_FROM, NEW_TO } = mjs_core_year_js;
-const { isRest } = mjs_core_workday_js;
+const { shape: yearShape, lessonSec, share, isNew, isTry, seasonFrom, TRY_MONTHS, NEW_FROM, YEAR_FROM, NEW_TO, planTo, dayGoal } = mjs_core_year_js;
+const { isRest, workdays } = mjs_core_workday_js;
 
 /** 1日の目標 [ふつうの回数, 時間をこえたら届く回数]。時間は記録に残った秒の合計（前の形は10分、新しい形は time.js）。
  *  新しい形では、月ごとに決まった回数。1日の途中では変えない（始めの1回の時の目標 aim を使う） */
 function goalFor(grade, day = '', content = null, kid = null) {
-  const m = isNew(day) && content?.months[grade]?.[day.slice(0, 7)]; if (!m) return grade <= 2 ? [2, 2] : [3, 2]; const n = kid?.days[day]?.aim || Math.max(m.goal, day >= REAL_FROM && day <= REAL_TO && REAL_GOAL[grade] || 0);
+  const m = isNew(day) && content?.months[grade]?.[day.slice(0, 7)]; if (!m) return grade <= 2 ? [2, 2] : [3, 2]; const n = kid?.days[day]?.aim || (day >= QUOTA_FROM ? quotaToday(kid, content, grade, day) : 0) || Math.max(m.goal, day >= REAL_FROM && day <= REAL_TO && REAL_GOAL[grade] || 0);
   return [n, Math.max(1, n - 1)];
+}
+/** その日のノルマ（始めの1回の前に決める）：残りの回数を、今日からの平日で割る。1回は、テストの受け直しのために先に見ておく。先に進んでいても、ふつうの日の少ない方より減らさず、休みが続いても、ふつうの日の多い方より1回多いところまで */
+function quotaToday(kid, content, grade, day) {
+  const base = dayGoal(grade, day); if (!kid || isRest(day)) return base;
+  const ym = day.slice(0, 7), all = workdays(ym); let rem = 0; for (let d = day; d.startsWith(ym); d = addDays(d, 1)) if (!isRest(d)) rem++;
+  const left = monthMap(kid, content, day).left, n = content.months[grade][ym]; return Math.min(Math.ceil((n.n + n.rev) / all) + 1, Math.max(Math.floor((n.n + n.rev) / all), Math.ceil((left + (rem > 1 && left ? 1 : 0)) / rem)));
 }
 function goalState(kid, day, grade, content) {
   const d = kid.days[day], n = d?.les?.length || 0, [max] = goalFor(grade, day, content, kid);
@@ -2404,19 +2439,23 @@ function aheadLesson(kid, content, now, seq) {
 }
 /** 次の月の分が、まだ残っているか（画面の文に使う） */
 const canAhead = (kid, content, now = new Date()) => !!aheadLesson(kid, content, now, []);
-/** 何日分、先へ進んでいるか。シーズンの始めからの単元の回数を、学習する日に同じ数ずつ分けて、今日より後の何日分まで終わったかを数える（ふくしゅうの回は入れない）。上限をつける前に、次の月より先までやった分も、やった分として数える */
-function aheadDays(kid, content, today) {
-  if (!isNew(today)) return 0; const ym = today.slice(0, 7), ms = [], g = gradeOf(kid, today); for (let m = seasonFrom(ym); m <= ym; m = nextMonth(m)) ms.push(m); ms.push(...monthsAfter(ym));
-  const parts = ms.map(m => { const rows = subjectsFor(g).flatMap(s => newRows(kid, content, s, m, today)); return { m, n: rows.reduce((t, r) => t + r.end - r.start, 0), done: rows.reduce((t, r) => t + Math.min(r.end - r.start, Math.max(0, r.done.n - r.start)), 0) }; }), done = sum(parts, 'done'); let need = 0, out = 0;
-  for (const { m, n } of parts) { const days = []; for (let d = m === NEW_FROM ? m + '-28' : m + '-01'; d.startsWith(m); d = addDays(d, 1)) if (m === NEW_FROM || !isRest(d)) days.push(d); if (n) days.forEach((d, i) => { if (d > today && need + n * (i + 1) / days.length <= done + 1e-9) out++; }); need += n; }
-  return out;
+/** 何日分、先へ進んでいるか。シーズンの始めからの回数を、学習する日に1日のノルマずつ分けて、今日より後の何日分まで終わったかを数える（2027年1月から。月の分に入る「ふくしゅう」も数える。12月は4日に同じ数ずつ）。上限をつける前に、次の月より先までやった分も、やった分として数える */
+const aheadDays = (kid, content, today) => aheadTo(kid, content, today).n;
+/** 何日分か n と、どの日の分まで終わったか day（先へ進んでいなければ ''） */
+function aheadTo(kid, content, today) {
+  if (!isNew(today)) return { n: 0, day: '' }; const ym = today.slice(0, 7), ms = [], g = gradeOf(kid, today); for (let m = seasonFrom(ym); m <= ym; m = nextMonth(m)) ms.push(m); ms.push(...monthsAfter(ym));
+  const parts = ms.map(m => { const rows = subjectsFor(g).flatMap(s => newRows(kid, content, s, m, today)); const q = m >= QUOTA_FROM ? gradeOf(kid, m + '-15') : 0 /* ノルマで数える月の学年 */, rev = q ? content.months[gradeOf(kid, m + '-15')]?.[m]?.rev || 0 : 0; return { m, q, n: rev + rows.reduce((t, r) => t + r.end - r.start, 0), done: (q && m <= ym ? reviewPart(kid, content, m, today).n : 0) + rows.reduce((t, r) => t + Math.min(r.end - r.start, Math.max(0, r.done.n - r.start)), 0) }; }), done = sum(parts, 'done'); let need = 0, out = 0, day = '';
+  for (const { m, n, q } of parts) { const days = []; for (let d = m === NEW_FROM ? m + '-28' : m + '-01'; d.startsWith(m); d = addDays(d, 1)) if (m === NEW_FROM || !isRest(d)) days.push(d); if (n) days.forEach((d, i) => { if (d > today && need + (q ? Math.min(n, planTo(q, m, i + 1)) : n * (i + 1) / days.length) <= done + 1e-9) { out++; day = d; } }); need += n; }
+  return { n: out, day };
 }
+/** 2027年1月からは、4日分の「ふくしゅう」を月末に残して、単元を先に終える。テストの受け直しは次の日から、まちがい直しもその後なので、最後の平日に単元が残ると、4つ目の節目に間に合わない。返す数は、単元より遅らせる割合 */
+const keepRev = (kid, map, today) => { const ym = today.slice(0, 7); return ym < QUOTA_FROM ? 0 : Math.min(map.rev.total, 4 * dayGoal(gradeOf(kid, today), ym + '-01')) / map.rev.total; };
 /** 次のレッスン。何もなければ null */
 function nextLesson(kid, content, now = new Date()) {
   const today = dayKey(now), map = monthMap(kid, content, today), seq = recent(kid, today), last = seq.at(-1)?.s;
   const redo = redoKeys(kid, content, today).slice(0, 5); if (redo.length) return wrap(kid, content, today, { k: 'bonus', b: 'weak' }, [{ kind: 'weak', b: 'redo', keys: redo, count: redo.length }]);
   const can = choose(kid, map.subs, today, seq);
-  if (map.rev.left) { const n = sum(map.subs, 'n'), all = sum(map.subs, 'total'); if (!can.length || map.rev.n / map.rev.total < n / Math.max(1, all)) { const r = reviewLesson(kid, content, now); if (r) return r; } } // 単元と同じ速さで進める
+  if (map.rev.left) { const n = sum(map.subs, 'n'), all = sum(map.subs, 'total'); if (!can.length || map.rev.n / map.rev.total < n / Math.max(1, all) - keepRev(kid, map, today)) { const r = reviewLesson(kid, content, now); if (r) return r; } } // 単元と同じ速さで進める
   if (isNew(today) && !can.length) { // 新しい形：今月分の後は、まちがえたままの問題（受け直しを待っているテストの単元の直しを先に）→ 前の月の残り → 次の月の分 → まだ解いていない問題と復習。直しが残るとテストも4つ目の節目も進まないので、必ず出す
     const stop = new Set([...map.subs.flatMap(s => s.rows), ...map.rest].filter(r => r.left > 0).map(r => r.unit.unitId)), at = k => stop.has(content.question(k).unitId), now0 = new Set(map.subs.flatMap(s => s.rows).map(r => r.unit.unitId)), due = dueList(kid, content, today), bad = due.keys.filter((k, i) => i < due.n || kid.q[k].bad || (kid.q[k].box === 0 && at(k))).sort((a, b) => at(b) - at(a)).slice(0, 5);
     const r = map.rest.map(r => ({ r, kind: autoKind(kid, r.unit, today) })).find(x => x.kind); if (r && !bad.some(k => now0.has(content.question(k).unitId))) return lessonFor(kid, content, r.r.unit, r.kind, now);
@@ -2444,8 +2483,9 @@ function lessonFor(kid, content, unit, kind, now = new Date()) {
   const rev = due.slice(0, kind === 'drill' || (many && !read) ? 2 : 1); if (rev.length) steps.push({ kind: 'review', keys: rev, count: rev.length });
   if (read) steps.push({ kind: 'lesson', unitId: unit.unitId, count: 1 });
   steps.push({ kind: 'unit', unitId: unit.unitId, count: s[kind][i], want: kind });
-  if (kind === 'drill' && !isKanjiUnit(unit)) {
-    const n = rev.length > 1 ? 1 : 2, calc = () => calcStep(kid, content, today, n), kan = () => kanjiStep(kid, content, today, n), first = unit.subject === 'sansu' ? calc : unit.subject === 'kokugo' ? kan : recent(kid, today).length % 2 ? calc : kan;
+  const plus = read ? 0 : SIDE_MORE(gradeOf(kid, today), today.slice(0, 7));
+  if (plus || (kind === 'drill' && !isKanjiUnit(unit))) {
+    const n = plus + (kind !== 'drill' || isKanjiUnit(unit) ? 0 : rev.length > 1 ? 1 : 2), calc = () => calcStep(kid, content, today, n), kan = () => kanjiStep(kid, content, today, n), first = unit.subject === 'sansu' || isKanjiUnit(unit) ? calc : unit.subject === 'kokugo' ? kan : recent(kid, today).length % 2 ? calc : kan;
     const x = first() || (first === calc ? kan : calc)(); if (x) steps.push(x);
   }
   return wrap(kid, content, today, les, steps);
@@ -2477,16 +2517,20 @@ function weakStep(kid, content, today, n, again) {
 }
 /** 前の単元で、まだ解いていない問題（月の分をへらした時に外れたものなど）。今月と、残っている単元のものは入れない。long では、今月の単元も終わっていれば入れ、5問に足りない単元も合わせて、残りを全部出す。not は、もう選んだ問題 */
 function moreStep(kid, content, today, n, long = false, not = new Set()) {
-  const map = monthMap(kid, content, today), no = new Set([...map.subs.flatMap(s => s.rows), ...map.rest].filter(r => !long || r.left > 0).map(r => r.unit.unitId));
-  const list = learnt(kid, content, today).filter(u => !no.has(u.unitId)).map(u => ({ u, l: u.practice.filter(q => !q.generator && q.type !== 'free' && (q.level || 1) <= 2 && !kid.q[q.key] && !not.has(q.key)) })).filter(x => x.l.length >= (long ? 1 : n)).sort((a, b) => Math.max(...b.u.abs) - Math.max(...a.u.abs) || (a.u.order ?? 0) - (b.u.order ?? 0));
+  const all = long || today >= QUOTA_FROM /* 2027年1月からは、終わった単元に1〜4問だけ残った問題も、ふくしゅうで出し切る */, map = monthMap(kid, content, today), no = new Set([...map.subs.flatMap(s => s.rows), ...map.rest].filter(r => !all || r.left > 0).map(r => r.unit.unitId));
+  const list = learnt(kid, content, today).filter(u => !no.has(u.unitId)).map(u => ({ u, l: u.practice.filter(q => !q.generator && q.type !== 'free' && (q.level || 1) <= 2 && !kid.q[q.key] && !not.has(q.key)) })).filter(x => x.l.length >= (all ? 1 : Math.min(5, n))).sort((a, b) => Math.max(...b.u.abs) - Math.max(...a.u.abs) || (a.u.order ?? 0) - (b.u.order ?? 0));
   const x = list[(kid.rv?.[today.slice(0, 7)] || 0) % Math.max(1, Math.min(4, list.length))]; if (!x) return null;
-  const keys = x.l.slice(0, n).map(q => q.key); if (long) for (const y of list) if (y !== x) keys.push(...y.l.slice(0, n - keys.length).map(q => q.key)); return { s: x.u.subject, step: { kind: 'weak', b: 'more', keys, count: keys.length } };
+  const keys = x.l.slice(0, n).map(q => q.key); if (long || keys.length < n) for (const y of list) if (y !== x) keys.push(...y.l.slice(0, n - keys.length).map(q => q.key)); return { s: x.u.subject, step: { kind: 'weak', b: 'more', keys, count: keys.length } };
 }
+/** 今月の単元の、今日直せる、まちがえたままの問題（high.js の partStage の fix と同じ数え方） */
+function badDue(kid, content, map, today) { const ids = new Set(map.subs.flatMap(s => s.rows).map(r => r.unit.unitId)); return Object.entries(kid.q).filter(([k, r]) => r.bad && r.due <= today && ids.has(content.question(k)?.unitId)).map(([k]) => k); }
+/** テストの受け直しを待っている単元の、今日直せる問題（progress.js の testGate が待っているもの） */
+function waitDue(kid, content, map, today) { const ids = new Set([...map.subs.flatMap(s => s.rows), ...map.rest].filter(r => r.left > 0 && peekUnit(kid, r.unit).tests.length).map(r => r.unit.unitId)); return dueKeys(kid, today).filter(k => kid.q[k].box === 0 && ids.has(content.question(k)?.unitId)); }
 /** 月の分に入る「ふくしゅう」の1回：まちがい直しと苦手・前の単元・計算・漢字を順に。long はシーズンの分を全部終えた後で、2種類を続けて出す。long には、質の検査がすんだ単元（version 2 から）だけを使う（まちがい直しは別） */
 function reviewLesson(kid, content, now = new Date(), long = false) {
   if (long) content = { ...content, units: content.units.filter(u => u.version > 1) };
-  const today = dayKey(now), n = kid.rv?.[today.slice(0, 7)] || 0, low = gradeOf(kid, today) <= 2, pack = (b, s, step) => step && wrap(kid, content, today, { k: 'review', b, s }, [step]);
-  const make = [() => pack('weak', undefined, weakStep(kid, content, today, 5)), () => { const m = moreStep(kid, content, today, 5); return m && pack('more', m.s, m.step); }, () => pack('calc', 'sansu', calcStep(kid, content, today, low ? 6 : 7)), () => pack('kanji', 'kokugo', kanjiStep(kid, content, today, 5))];
+  const today = dayKey(now), n = kid.rv?.[today.slice(0, 7)] || 0, low = gradeOf(kid, today) <= 2, N = long ? 5 : REVIEW_N(gradeOf(kid, today), today.slice(0, 7)), pack = (b, s, step) => step && wrap(kid, content, today, { k: 'review', b, s }, [step]);
+  const make = [() => pack('weak', undefined, weakStep(kid, content, today, N)), () => { const m = moreStep(kid, content, today, N); return m && pack('more', m.s, m.step); }, () => pack('calc', 'sansu', calcStep(kid, content, today, Math.max(N, low ? 6 : 7))), () => pack('kanji', 'kokugo', kanjiStep(kid, content, today, N))];
   if (long) {
     const got = [], used = new Set(), more = () => { const m = moreStep(kid, content, today, 5, true, used); return m && pack('more', m.s, m.step); }, due = dueList(kid, content, today); // まちがい直し → まだ解いていない問題 → たまった直し（3問から）か、もう1つ解いていない単元 → 解き終わったら、苦手・計算・漢字
     for (const f of [...(due.n ? [make[0]] : []), more, ...(!due.n && due.keys.length > 2 ? [make[0]] : []), more, ...make.map((_, i) => make[(n + i) % make.length])]) { if (got.length > 1) break; const p = f(), s = p?.steps.at(-1); if (!s || s.keys.some(k => used.has(k))) continue; s.keys.forEach(k => used.add(k)); got.push(p); }
@@ -2494,6 +2538,9 @@ function reviewLesson(kid, content, now = new Date(), long = false) {
     if (got.length) return { ...got[0], steps: got.flatMap(p => p.steps) };
   }
   if (fixDue(kid, content, today).length) return make[0]();
+  if (today >= QUOTA_FROM && !long) { // テストの受け直しを待っている単元の直しを先に（直さないと、受け直せない）。月の単元が全部終わった後は、まちがえたままの問題から（直さないと、4つ目の節目に着かない）
+    const map = monthMap(kid, content, today), bad = map.subs.some(s => s.left) ? waitDue(kid, content, map, today) : badDue(kid, content, map, today); if (bad.length) { const keys = [...new Set([...bad, ...(weakStep(kid, content, today, N)?.keys || [])])].slice(0, N); return pack('weak', undefined, { kind: 'weak', keys, count: keys.length }); }
+  }
   for (let i = 0; i < make.length; i++) { const p = make[(n + i) % make.length](); if (p) return p; } return pack('weak', undefined, weakStep(kid, content, today, 5, true));
 }
 /** 今月分の後のボーナス：苦手の復習・計算・漢字・前の月の残りを順に。1か月より先の単元へは進まない */
@@ -2504,12 +2551,13 @@ function bonus(kid, content, now, seq, avoid) {
   const turn = avoid ? n : seq.length; for (let i = 0; i < make.length; i++) { const p = make[(turn + i) % make.length](); if (p) return p; }
   return avoid ? null : pack('weak', undefined, weakStep(kid, content, today, 5, true)); // 今日のうちに全部やってしまった時だけ、もう一度
 }
-/** 1回の時間の見こみ（分）。計算の値で、子どもで測ったものではない */
+/** 1回の時間の見こみ（分）。2027年1月からは、本当の速さ（PACE）をかける */
 function lessonMinutes(plan, content) {
-  return Math.max(1, Math.round(plan.steps.slice(plan.i).reduce((t, s) => t + (s.kind === 'lesson' ? lessonSec(content.unit(s.unitId)) : (s.count - (s.done || 0)) * (s.want === 'challenge' ? SEC.high : SEC[s.kind])), 0) / 60));
+  const id = plan.les?.u || plan.steps.map(s => s.unitId || content.question(s.keys?.[0])?.unitId).find(Boolean), pace = plan.date >= QUOTA_FROM && id ? PACE(content.unit(id).grade) : 1;
+  return Math.max(1, Math.round(plan.steps.slice(plan.i).reduce((t, s) => t + (s.kind === 'lesson' ? lessonSec(content.unit(s.unitId)) : (s.count - (s.done || 0)) * (s.want === 'challenge' ? SEC.high : SEC[s.kind]) * pace), 0) / 60));
 }
 
-return { goalFor, goalState, shape, unitDone, openKinds, monthPart, restRows, monthMap, monthPct, nodes, activeUnit, redoKeys, canAhead, aheadDays, nextLesson, wrap, lessonFor, learnt, raceStep, reviewLesson, lessonMinutes };
+return { goalFor, goalState, shape, unitDone, openKinds, monthPart, restRows, monthMap, monthPct, nodes, activeUnit, redoKeys, canAhead, aheadDays, aheadTo, nextLesson, wrap, lessonFor, learnt, raceStep, reviewLesson, lessonMinutes };
 })();
 const mjs_ui_rank_js = (() => {
 // ランクの画面：しるしの絵、ホームの札、レッスンの終わりの知らせ、ランクの画面。決まりは core/rank.js
@@ -3267,7 +3315,7 @@ const { renderText, plainText } = mjs_core_text_js;
 const { gradeAnswer, answerText, maxTries, choiceText, choiceName } = mjs_core_grade_js;
 const { TEST_PASS, fixing, fixUnits, isFinished } = mjs_core_progress_js;
 const { pickNext } = mjs_core_plan_js;
-const { nextLesson, reviewLesson, lessonFor, lessonMinutes, goalState, redoKeys, aheadDays, canAhead, monthMap } = mjs_core_path_js;
+const { nextLesson, reviewLesson, lessonFor, lessonMinutes, goalState, redoKeys, aheadTo, canAhead, monthMap } = mjs_core_path_js;
 const { SUBJECTS } = mjs_core_content_js;
 const { heroFor, foeFor } = mjs_core_hero_js;
 const { rankNews, rankNewsHtml } = mjs_ui_rank_js;
@@ -3488,8 +3536,8 @@ view('play', async (el, { plan, back, unit, kind, high, rev }) => {
   intro();
   return () => { gone = true; clean(); end(false); };
 });
-/** 何日分先へ進んでいるか。まだなら空 */
-const aheadText = kid => { const n = aheadDays(kid, app.content, today()); return n ? L(`${n}にちぶん おおく やってるよ！ すごい！`, `${n}日分多くやってるよ！ すごい！`) : ''; };
+/** どの日の分まで終わって、何日分先へ進んでいるか。まだなら空。日数だけだと、その日の1回で全部進んだように見えるので、日付も出す */
+const aheadText = kid => { const { n, day } = aheadTo(kid, app.content, today()); if (!n) return ''; const [, m, d] = day.split('-').map(Number), ka = (d > 1 && d < 11) || [14, 20, 24].includes(d) ? 'か' : 'にち'; return L(`${m}がつ${d}${ka}の ぶんまで おわってるよ！ ${n}にちぶん おおいよ`, `${m}月${d}日の分まで終わってるよ！ ${n}日分多いよ`); };
 /** 目標の後のボタン。まちがいが残っている時は解き直し、なければ次の日の分 */
 const moreText = (kid, g) => !g.reached ? '' : redoKeys(kid, app.content, today()).length ? L('まちがいを ときなおす', 'まちがいを解き直す') : !monthMap(kid, app.content, today()).left && !canAhead(kid, app.content) ? L('ふくしゅうを つづける', '復習を続ける') : L('つぎの ひの ぶんへ', '次の日の分へ');
 /** 正解の見せ方。絵だけの選択肢は絵で出す。線むすびに絵がある時は、組ごとにならべる */
